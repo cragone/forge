@@ -314,7 +314,8 @@ func (s *server) listIssues(c *gin.Context) {
 		}
 		limit = n
 	}
-	q := s.db.Where("repo_id = ?", repo.ID).Order("number DESC").Limit(limit)
+	// Pull requests share the number space but are listed under /pulls.
+	q := s.db.Where("repo_id = ? AND NOT EXISTS (SELECT 1 FROM pull_requests p WHERE p.issue_id = issues.id)", repo.ID).Order("number DESC").Limit(limit)
 	if raw := c.Query("after"); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 63)
 		if err != nil || n == 0 {
@@ -403,8 +404,8 @@ func (s *server) createIssue(c *gin.Context) {
 		if err := tx.Exec("SELECT id FROM repos WHERE id = ? FOR UPDATE", repo.ID).Error; err != nil {
 			return err
 		}
-		var next uint
-		if err := tx.Raw("SELECT COALESCE(MAX(number), 0) + 1 FROM issues WHERE repo_id = ?", repo.ID).Scan(&next).Error; err != nil {
+		next, err := nextIssueNumber(tx, repo.ID)
+		if err != nil {
 			return err
 		}
 		now := time.Now()
@@ -484,6 +485,17 @@ func (s *server) updateIssue(c *gin.Context) {
 	if in.State != nil && *in.State != "open" && *in.State != "closed" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "state must be open or closed"})
 		return
+	}
+	if in.State != nil {
+		isPR, err := s.isPull(issue.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update issue"})
+			return
+		}
+		if isPR {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "use the close or reopen action for a pull request"})
+			return
+		}
 	}
 	var labels []string
 	if in.Labels != nil {

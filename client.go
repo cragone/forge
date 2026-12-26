@@ -6,6 +6,7 @@ package main
 //
 //	forge board show <repo> [--week YYYY-Www|unscheduled] [--json]
 //	forge whoami [--json]
+//	forge pr <create|list|view|diff|close|reopen|merge|comments|comment> ... (see the usage text)
 //
 // Configuration comes from FORGE_URL and FORGE_TOKEN, or from
 // ~/.config/forge/config.toml (or $XDG_CONFIG_HOME/forge/config.toml). The
@@ -30,7 +31,7 @@ import (
 )
 
 // clientCommands are the first arguments that select the remote CLI.
-var clientCommands = map[string]bool{"board": true, "repo": true, "ssh-key": true, "whoami": true, "issue": true}
+var clientCommands = map[string]bool{"board": true, "repo": true, "ssh-key": true, "whoami": true, "issue": true, "pr": true}
 
 // clientConfig is where the server is and how to authenticate.
 type clientConfig struct {
@@ -182,7 +183,10 @@ func runClient(args []string, stdout, stderr io.Writer) int {
 		return runWhoami(args[1:], stdout, stderr)
 	}
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: forge board ... | forge repo list|create|update|delete|member|audit|tree|blob|raw|commits|commit|branches|tags|readme ... (see forge repo) | forge ssh-key ... | forge whoami [--json]")
+		if len(args) == 1 && args[0] == "pr" {
+			return runPR(nil, stdout, stderr)
+		}
+		fmt.Fprintln(stderr, "usage: forge board ... | forge repo list|create|update|delete|member|audit|tree|blob|raw|commits|commit|branches|tags|readme ... (see forge repo) | forge ssh-key ... | forge pr ... | forge whoami [--json]")
 		return 2
 	}
 	switch args[0] {
@@ -194,6 +198,8 @@ func runClient(args []string, stdout, stderr io.Writer) int {
 		return runSSHKey(args[1:], stdout, stderr)
 	case "issue":
 		return runIssue(args[1:], stdout, stderr)
+	case "pr":
+		return runPR(args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 	return 2
