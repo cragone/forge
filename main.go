@@ -13,15 +13,17 @@
 //
 // Git clone/fetch is anonymous; push and repo creation need a token (Bearer
 // for the API, or the password for git over HTTP).
+//
+// Logs are JSON lines on stderr (log/slog). GET /healthz reports database
+// reachability for load balancers and monitoring.
 package main
 
 import (
 	"embed"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
-	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pressly/goose/v3"
@@ -38,27 +40,29 @@ func main() {
 	createUser := flag.String("create-user", "", "create a user with this name, print a token, then exit")
 	flag.Parse()
 
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+
 	dsn := os.Getenv("FORGE_DSN")
 	if dsn == "" {
-		log.Fatal("FORGE_DSN is not set (e.g. postgres://forge:secret@localhost:5432/forge?sslmode=disable)")
+		fatal("FORGE_DSN is not set (e.g. postgres://forge:secret@localhost:5432/forge?sslmode=disable)", nil)
 	}
 
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
-		log.Fatal(err)
+		fatal("create data directory", err)
 	}
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
-		log.Fatal(err)
+		fatal("open database", err)
 	}
 	if err := migrate(db); err != nil {
-		log.Fatal(err)
+		fatal("apply migrations", err)
 	}
 
 	if *createUser != "" {
 		token, err := newUser(db, *createUser)
 		if err != nil {
-			log.Fatal(err)
+			fatal("create user", err)
 		}
 		fmt.Printf("user %q created. token (shown once):\n%s\n", *createUser, token)
 		return
@@ -67,8 +71,14 @@ func main() {
 	s := &server{db: db, reposDir: *dataDir}
 	gin.SetMode(gin.ReleaseMode)
 	r := s.routes()
-	log.Printf("forge listening on %s (repos: %s)", *addr, *dataDir)
-	log.Fatal(r.Run(*addr))
+	slog.Info("forge listening", "addr", *addr, "repos", *dataDir)
+	fatal("server stopped", r.Run(*addr))
+}
+
+// fatal logs an error and exits non-zero.
+func fatal(msg string, err error) {
+	slog.Error(msg, "error", err)
+	os.Exit(1)
 }
 
 // migrate applies the embedded goose migrations. Schema lives in migrations/,
@@ -84,6 +94,3 @@ func migrate(db *gorm.DB) error {
 	}
 	return goose.Up(sqlDB, "migrations")
 }
-
-// filepath is kept for callers that build repo paths.
-var _ = filepath.Join
