@@ -362,7 +362,15 @@ func (s *server) createRepo(c *gin.Context) {
 		return
 	}
 	repo := Repo{Name: in.Name, OwnerID: u.ID, Description: in.Description, Private: in.Private, CreatedAt: time.Now()}
-	if err := s.db.Create(&repo).Error; err != nil {
+	// The repo and its kanban board are created together.
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&repo).Error; err != nil {
+			return err
+		}
+		_, err := createBoard(tx, repo.ID)
+		return err
+	})
+	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "repo already exists"})
 		return
 	}
