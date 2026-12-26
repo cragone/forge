@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/envelope.schema.json",
+  "title": "forge webhook envelope (schema_version 1)",
+  "type": "object",
+  "required": ["schema_version", "id", "type", "created_at", "seq", "repo", "actor", "text", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "format": "uuid", "description": "Event id. Same on every retry and redelivery." },
+    "type": {
+      "enum": [
+        "ping", "push", "branch.created", "branch.deleted", "branch.merged",
+        "tag.created", "tag.deleted", "repo.created", "repo.updated",
+        "repo.deleted", "member.added", "member.removed"
+      ]
+    },
+    "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "seq": { "type": "integer", "minimum": 1, "description": "Per-repo, strictly increasing. Use it to order events and to detect gaps." },
+    "repo": { "$ref": "common.schema.json#/$defs/repo" },
+    "actor": { "$ref": "common.schema.json#/$defs/actor" },
+    "text": { "type": "string", "maxLength": 500, "description": "One-line human summary. Safe to post to chat tools." },
+    "data": { "type": "object", "description": "Per-type payload. See the schema named after the type." }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "ping" } } }, "then": { "properties": { "data": { "$ref": "ping.schema.json" } } } },
+    { "if": { "properties": { "type": { "const": "push" } } }, "then": { "properties": { "data": { "$ref": "push.schema.json" } } } },
+    { "if": { "properties": { "type": { "enum": ["branch.created", "branch.deleted", "tag.created", "tag.deleted"] } } }, "then": { "properties": { "data": { "$ref": "ref-change.schema.json" } } } },
+    { "if": { "properties": { "type": { "const": "branch.merged" } } }, "then": { "properties": { "data": { "$ref": "branch-merged.schema.json" } } } },
+    { "if": { "properties": { "type": { "enum": ["repo.created", "repo.updated", "repo.deleted"] } } }, "then": { "properties": { "data": { "$ref": "repo-event.schema.json" } } } },
+    { "if": { "properties": { "type": { "enum": ["member.added", "member.removed"] } } }, "then": { "properties": { "data": { "$ref": "member.schema.json" } } } }
+  ]
+}

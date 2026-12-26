@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/member.schema.json",
+  "title": "member.added, member.removed data",
+  "type": "object",
+  "required": ["user"],
+  "additionalProperties": false,
+  "properties": { "user": { "type": "string" } }
+}
