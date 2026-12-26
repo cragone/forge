@@ -142,6 +142,11 @@ func apiCall(cfg clientConfig, method, path string, body any, out any) error {
 		}
 		return fmt.Errorf("server answered %d", res.StatusCode)
 	}
+	if b, ok := out.(*[]byte); ok {
+		// Non-JSON answers (raw file bytes) are passed through unchanged.
+		*b = data
+		return nil
+	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
 			return fmt.Errorf("unexpected server answer: %w", err)
@@ -177,7 +182,7 @@ func runClient(args []string, stdout, stderr io.Writer) int {
 		return runWhoami(args[1:], stdout, stderr)
 	}
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: forge board ... | forge repo list|create|update|delete|member|audit ... (see forge repo) | forge ssh-key ... | forge whoami [--json]")
+		fmt.Fprintln(stderr, "usage: forge board ... | forge repo list|create|update|delete|member|audit|tree|blob|raw|commits|commit|branches|tags|readme ... (see forge repo) | forge ssh-key ... | forge whoami [--json]")
 		return 2
 	}
 	switch args[0] {
