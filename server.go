@@ -113,6 +113,9 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/commits", s.commits)
 	api.GET("/repos/:name/tree", s.tree)
 	api.GET("/repos/:name/blob", s.blob)
+	api.GET("/repos/:name/members", s.requireAuth(), s.listMembers)
+	api.POST("/repos/:name/members", s.requireAuth(), s.addMember)
+	api.DELETE("/repos/:name/members/:user", s.requireAuth(), s.removeMember)
 
 	// Git over smart HTTP. Access is checked by gitAccess.
 	r.Any("/git/*path", s.gitAccess(), gin.WrapH(s.gitHTTP()))
@@ -136,7 +139,8 @@ func repoFromGitPath(p string) (string, bool) {
 // gitAccess gates every git HTTP request:
 //   - the repo must be registered in the database, so directories created by
 //     hand under the repos path are never served (issue #4);
-//   - pushes need a valid token, and the caller must own the repo (issue #3).
+//   - pushes need a valid token, and the caller must own the repo or be a
+//     member of it (issue #3).
 func (s *server) gitAccess() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		name, ok := repoFromGitPath(c.Param("path"))
@@ -154,8 +158,13 @@ func (s *server) gitAccess() gin.HandlerFunc {
 			if !ok {
 				return
 			}
-			if u.ID != repo.OwnerID {
-				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "only the repo owner can push"})
+			allowed, err := s.canPush(repo, u.ID)
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "access check failed"})
+				return
+			}
+			if !allowed {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "no push access to this repo"})
 				return
 			}
 		}

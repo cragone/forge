@@ -68,3 +68,13 @@ ingress:
 ```
 
 The tunnel terminates TLS, so forge serves plain HTTP behind it.
+## Collaborators
+
+The repo owner can always push. The owner can give other users push access:
+
+- `GET /api/repos/:name/members` lists the users with push access (no token).
+- `POST /api/repos/:name/members` with `{"user":"bob"}` adds a member (owner only).
+- `DELETE /api/repos/:name/members/:user` removes one (owner only).
+
+Members can push over git HTTP and cannot change membership. Anyone else who
+pushes gets `403`. Clone and fetch stay anonymous.
