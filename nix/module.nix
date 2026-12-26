@@ -162,7 +162,8 @@ in
     systemd.services.forge = {
       description = "forge git server";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" "postgresql.service" ];
+      # postgresql-setup creates the forge role and database, so start after it.
+      after = [ "network-online.target" "postgresql.service" "postgresql-setup.service" ];
       wants = [ "network-online.target" ];
       requires = [ "postgresql.service" ];
 
