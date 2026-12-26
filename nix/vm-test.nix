@@ -10,9 +10,11 @@
 
     services.forge = {
       enable = true;
-      # The VM has no route to charlesragone-auth. The gate is exercised only
-      # on requests without a cookie, which redirect without a network call.
+      # The VM has no route to the auth provider. The gate is exercised only
+      # on requests without a cookie, which never reach it.
       publicHostname = "forge.example.test";
+      authValidateURL = "https://auth.example.test/auth/validate";
+      authCookies = [ "session" ];
     };
 
     environment.systemPackages = [
@@ -40,7 +42,7 @@
             "http://127.0.0.1:8080/api/repos"
         )
 
-    with subtest("owner pushes, anonymous clone works"):
+    with subtest("owner pushes, clone needs a token"):
         server.succeed(
             "mkdir -p /root/work && cd /root/work && git init -q -b main "
             "&& echo hi > hello.txt && git add hello.txt "
@@ -49,7 +51,8 @@
         server.succeed(
             f"cd /root/work && git push -q http://alice:{token}@127.0.0.1:8080/git/demo.git main"
         )
-        server.succeed("GIT_TERMINAL_PROMPT=0 git clone -q http://127.0.0.1:8080/git/demo.git /root/clone")
+        server.fail("GIT_TERMINAL_PROMPT=0 git clone -q http://127.0.0.1:8080/git/demo.git /root/anon-clone")
+        server.succeed(f"GIT_TERMINAL_PROMPT=0 git clone -q http://alice:{token}@127.0.0.1:8080/git/demo.git /root/clone")
         server.succeed("grep -q hi /root/clone/hello.txt")
 
     with subtest("anonymous push is refused"):
@@ -58,18 +61,21 @@
             "http://127.0.0.1:8080/git/demo.git main:refs/heads/anon"
         )
 
-    with subtest("API reads the pushed commit"):
+    with subtest("anonymous API reads are refused, token reads work"):
         server.succeed(
-            "curl -sf http://127.0.0.1:8080/api/repos/demo/commits | grep -q 'first commit'"
+            "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/repos | grep -q '^401$'"
         )
         server.succeed(
-            "curl -sf 'http://127.0.0.1:8080/api/repos/demo/blob?path=hello.txt' | grep -q hi"
+            f"curl -sf -H 'Authorization: Bearer {token}' http://127.0.0.1:8080/api/repos/demo/commits | grep -q 'first commit'"
+        )
+        server.succeed(
+            f"curl -sf -H 'Authorization: Bearer {token}' 'http://127.0.0.1:8080/api/repos/demo/blob?path=hello.txt' | grep -q hi"
         )
 
     with subtest("web UI redirects to the login without a session cookie"):
         server.succeed(
             "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8080/repos/demo "
-            "| grep -q '^302 https://auth.charlesragone.com/?rd=https%3A%2F%2Fforge.example.test%2Frepos%2Fdemo$'"
+            "| grep -q '^302 https://auth.example.test/?rd=https%3A%2F%2Fforge.example.test%2Frepos%2Fdemo$'"
         )
         server.succeed("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz | grep -q '^200$'")
   '';

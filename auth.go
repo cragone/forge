@@ -14,15 +14,32 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// sessionCookie is the charlesragone-auth session cookie. It is scoped to
-// .charlesragone.com, so the browser sends it to forge's public hostname.
-const sessionCookie = "cr_session"
+// Verdict is an Authenticator's answer for one request.
+type Verdict int
 
-// authTimeout bounds one call to charlesragone-auth's validate endpoint.
+const (
+	// Allow lets the request through.
+	Allow Verdict = iota
+	// NeedsLogin means the caller has no valid session. Browsers are sent to
+	// the login page.
+	NeedsLogin
+)
+
+// Authenticator is the pluggable login check in front of all of forge. Any
+// identity provider fits by implementing it. An error means the provider could
+// not answer, and the gate fails closed (503).
+type Authenticator interface {
+	Authenticate(r *http.Request) (Verdict, error)
+	// LoginURL is where to send a browser that needs to log in. returnTo is
+	// the page it asked for.
+	LoginURL(returnTo string) string
+}
+
+// authTimeout bounds one call to the provider's validate endpoint.
 const authTimeout = 5 * time.Second
 
-// authClient calls charlesragone-auth. Redirects are not followed: a 3xx from
-// the validate endpoint is not a valid answer and fails closed.
+// authClient calls the provider. Redirects are not followed: a 3xx from the
+// validate endpoint is not a valid answer and fails closed.
 var authClient = &http.Client{
 	Timeout: authTimeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -30,90 +47,160 @@ var authClient = &http.Client{
 	},
 }
 
-// parseValidateURL checks the charlesragone-auth validate URL at startup, so a
-// typo fails the service instead of locking every request out later.
-func parseValidateURL(raw string) (*url.URL, error) {
+// forwardAuth is the generic HTTP Authenticator (the "forward auth" pattern).
+// It sends the named session cookies, and nothing else of the caller's, to
+// validateURL. 200 allows, 401 needs login, anything else is an error.
+type forwardAuth struct {
+	validateURL string
+	loginURL    string
+	cookies     []string
+}
+
+// newForwardAuth checks the configuration at startup, so a typo fails the
+// service instead of locking every request out later. loginURL may be empty,
+// which means the root of the validate URL's origin.
+func newForwardAuth(validateRaw, loginRaw string, cookies []string) (*forwardAuth, error) {
+	validate, err := parseHTTPURL("auth validate URL", validateRaw)
+	if err != nil {
+		return nil, err
+	}
+	login := validate.Scheme + "://" + validate.Host + "/"
+	if loginRaw != "" {
+		l, err := parseHTTPURL("auth login URL", loginRaw)
+		if err != nil {
+			return nil, err
+		}
+		login = l.String()
+	}
+	if len(cookies) == 0 {
+		return nil, fmt.Errorf("auth needs at least one session cookie name")
+	}
+	return &forwardAuth{validateURL: validate.String(), loginURL: login, cookies: cookies}, nil
+}
+
+func parseHTTPURL(what, raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("parse auth validate URL: %w", err)
+		return nil, fmt.Errorf("parse %s: %w", what, err)
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		return nil, fmt.Errorf("auth validate URL %q must use http or https", raw)
+		return nil, fmt.Errorf("%s %q must use http or https", what, raw)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("auth validate URL %q has no host", raw)
+		return nil, fmt.Errorf("%s %q has no host", what, raw)
 	}
 	return u, nil
 }
 
-// loginURL is the login page on the same origin as the validate endpoint,
-// for example https://auth.charlesragone.com/.
-func loginURL(validate *url.URL) string {
-	return validate.Scheme + "://" + validate.Host + "/"
+func (f *forwardAuth) LoginURL(returnTo string) string {
+	sep := "?"
+	if strings.Contains(f.loginURL, "?") {
+		sep = "&"
+	}
+	return f.loginURL + sep + "rd=" + url.QueryEscape(returnTo)
 }
 
-// exemptFromLogin reports whether a request is served without the login gate.
-// /healthz, the JSON API and git HTTP keep their own auth (none, or a forge
-// token). The path is cleaned first, so a traversal such as /api/../ui is
-// gated like the path it resolves to.
+func (f *forwardAuth) Authenticate(r *http.Request) (Verdict, error) {
+	var sent []*http.Cookie
+	for _, name := range f.cookies {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			sent = append(sent, c)
+		}
+	}
+	if len(sent) == 0 {
+		return NeedsLogin, nil // no network call
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.validateURL, nil)
+	if err != nil {
+		return NeedsLogin, err
+	}
+	for _, c := range sent {
+		req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	}
+	resp, err := authClient.Do(req)
+	if err != nil {
+		return NeedsLogin, err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return Allow, nil
+	case http.StatusUnauthorized:
+		return NeedsLogin, nil
+	}
+	return NeedsLogin, fmt.Errorf("auth provider answered %d", resp.StatusCode)
+}
+
+// exemptFromLogin reports whether a request is served without the gate. Only
+// /healthz is, so monitoring works. The path is cleaned first, so a traversal
+// such as /healthz/../admin is gated like the path it resolves to.
 func exemptFromLogin(p string) bool {
+	return path.Clean("/"+p) == "/healthz"
+}
+
+// isMachinePath reports whether a path is for programs (the JSON API and git
+// HTTP). They get 401 JSON instead of a redirect to the login page.
+func isMachinePath(p string) bool {
 	clean := path.Clean("/" + p)
-	return clean == "/healthz" ||
-		clean == "/api" || strings.HasPrefix(clean, "/api/") ||
+	return clean == "/api" || strings.HasPrefix(clean, "/api/") ||
 		clean == "/git" || strings.HasPrefix(clean, "/git/")
 }
 
-// loginGate requires a valid charlesragone-auth session for every request
-// outside exemptFromLogin. With no validate URL configured it does nothing.
+// loginGate puts every request, except /healthz, behind the Authenticator:
 //
-//   - no cr_session cookie: redirect to the login page (no network call);
-//   - validate answers 200: the request continues;
-//   - validate answers 401: redirect to the login page;
-//   - anything else, including a network error: 503. The gate fails closed.
+//   - a request with a forge token (CLI, git) passes if the token is valid,
+//     and gets 401 if not. Handlers still check what the token may do;
+//   - otherwise the Authenticator decides: Allow continues, NeedsLogin sends a
+//     browser to the login page (API and git callers get 401);
+//   - a provider error is 503. The gate fails closed.
+//
+// With no Authenticator configured it does nothing.
 func (s *server) loginGate() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if s.authValidate == nil || exemptFromLogin(c.Request.URL.Path) {
+		if s.authn == nil || exemptFromLogin(c.Request.URL.Path) {
 			c.Next()
 			return
 		}
-		cookie, err := c.Request.Cookie(sessionCookie)
-		if err != nil || cookie.Value == "" {
-			s.redirectToLogin(c)
+		if token := requestToken(c.Request); token != "" {
+			ip := clientAddr(c.Request)
+			if s.tokenFails.locked(ip) {
+				c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try later"})
+				return
+			}
+			if s.validToken(token) {
+				c.Next()
+				return
+			}
+			s.tokenFails.fail(ip)
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
-		status, err := checkSession(c.Request.Context(), s.authValidate.String(), cookie.Value)
+		verdict, err := s.authn.Authenticate(c.Request)
 		switch {
 		case err != nil:
 			slog.Warn("login check failed", "error", err)
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "login check unavailable"})
-		case status == http.StatusOK:
+		case verdict == Allow:
 			c.Next()
-		case status == http.StatusUnauthorized:
-			s.redirectToLogin(c)
+		case isMachinePath(c.Request.URL.Path):
+			c.Header("WWW-Authenticate", `Basic realm="forge"`)
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 		default:
-			slog.Warn("login check unexpected status", "status", status)
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "login check unavailable"})
+			s.redirectToLogin(c)
 		}
 	}
 }
 
-// checkSession asks charlesragone-auth whether token is a valid session. Only
-// the session cookie is sent, never the caller's other cookies.
-func checkSession(ctx context.Context, validateURL, token string) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, authTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, validateURL, nil)
-	if err != nil {
-		return 0, err
+// validToken reports whether token is a valid forge token.
+func (s *server) validToken(token string) bool {
+	if s.tokenCheck != nil {
+		return s.tokenCheck(token)
 	}
-	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
-	resp, err := authClient.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	return resp.StatusCode, nil
+	_, ok := s.userForToken(token)
+	return ok
 }
 
 // redirectToLogin sends the browser to the login page, with rd set to the
@@ -126,5 +213,5 @@ func (s *server) redirectToLogin(c *gin.Context) {
 		host = c.Request.Host
 	}
 	target := "https://" + host + c.Request.URL.RequestURI()
-	c.Redirect(http.StatusFound, s.loginPage+"?rd="+url.QueryEscape(target))
+	c.Redirect(http.StatusFound, s.authn.LoginURL(target))
 }

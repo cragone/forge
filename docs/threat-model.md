@@ -14,7 +14,7 @@ rollout.
 - Anonymous clients: can clone and browse public repos.
 - Token holders: can push to repos they own or are members of, and create repos.
 - Network attackers: can send arbitrary requests to the public hostname.
-- Browsers behind the login gate: reach the web UI only through charlesragone-auth.
+- Browsers behind the login gate: reach forge only through the configured login provider (or a forge token).
 - The service user on the box: runs the CLI admin commands and has database access.
 
 ## Trust boundaries

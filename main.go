@@ -14,13 +14,15 @@
 //	FORGE_DSN                Postgres connection string, e.g.
 //	                         postgres://forge:secret@localhost:5432/forge?sslmode=disable
 //	FORGE_PUBLIC_HOSTNAME    public hostname users reach forge at (bare hostname)
-//	FORGE_AUTH_VALIDATE_URL  charlesragone-auth validate endpoint. Set, it gates the
-//	                         web UI behind the login. Unset disables the gate.
+//	FORGE_AUTH_VALIDATE_URL  forward-auth endpoint. Set, every request except /healthz
+//	                         needs a valid login or forge token. Unset disables the gate.
+//	FORGE_AUTH_COOKIES       session cookie name(s) sent to the validate URL (required with it)
+//	FORGE_AUTH_LOGIN_URL     login page for browsers (default: root of the validate URL's origin)
 //	-data                    directory holding the bare git repositories (default ./data/repos)
 //
-// Git clone/fetch is anonymous; push and repo creation need a token (Bearer
-// for the API, or the password for git over HTTP). The login gate does not
-// cover /healthz, /api/ or /git/.
+// With the login gate on, everything but /healthz needs either a login session
+// (browsers) or a forge token (Bearer for the API, or the password for git over
+// HTTP). Without it, git clone/fetch is anonymous and only writes need a token.
 //
 // Logs are JSON lines on stderr (log/slog). GET /healthz reports database
 // reachability for load balancers and monitoring.
@@ -32,6 +34,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pressly/goose/v3"
@@ -98,13 +101,13 @@ func main() {
 	s := &server{db: db, reposDir: *dataDir, publicHostname: os.Getenv("FORGE_PUBLIC_HOSTNAME")}
 	go s.auditRetentionLoop()
 	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
-		validate, err := parseValidateURL(raw)
+		cookies := strings.Fields(strings.ReplaceAll(os.Getenv("FORGE_AUTH_COOKIES"), ",", " "))
+		authn, err := newForwardAuth(raw, os.Getenv("FORGE_AUTH_LOGIN_URL"), cookies)
 		if err != nil {
-			fatal("FORGE_AUTH_VALIDATE_URL", err)
+			fatal("auth config", err)
 		}
-		s.authValidate = validate
-		s.loginPage = loginURL(validate)
-		slog.Info("web login gate enabled", "validate", validate.String())
+		s.authn = authn
+		slog.Info("login gate enabled", "validate", raw)
 	}
 	gin.SetMode(gin.ReleaseMode)
 	r := s.routes()

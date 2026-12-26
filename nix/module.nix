@@ -101,20 +101,36 @@ in
 
     authValidateURL = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = "https://auth.charlesragone.com/auth/validate";
+      default = null;
       example = "https://auth.example.com/auth/validate";
       description = ''
-        charlesragone-auth endpoint that gates the web UI. forge sends the
-        browser's cr_session cookie here. 200 lets the request through. 401
-        redirects the browser to the login page on the same origin, with rd
-        set to the requested page. Any other answer, or no answer, returns 503.
+        Forward-auth endpoint that puts all of forge behind a login. Works with
+        any provider that answers 200 for a valid session and 401 otherwise.
+        forge sends only the cookies named in authCookies. 200 lets the request
+        through. 401 sends a browser to authLoginURL with rd set to the
+        requested page. Any other answer, or no answer, returns 503.
 
-        Git (/git/...), the JSON API (/api/...) and /healthz are not gated.
-        They keep their own token auth.
+        Every path except /healthz is gated. Programs (the CLI, git) pass with a
+        valid forge token instead of a login session. Anonymous git clone and
+        anonymous API reads are not possible while this is set.
 
-        Null disables the gate. Use null only for local testing, because the
-        web UI is then open to anyone who can reach forge.
+        Null disables the gate. Use null only for local testing, because forge
+        is then open to anyone who can reach it.
       '';
+    };
+
+    authCookies = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "session" ];
+      description = "Names of the session cookies sent to authValidateURL. Required when authValidateURL is set.";
+    };
+
+    authLoginURL = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "https://auth.example.com/";
+      description = "Login page for browsers. Null uses the root of authValidateURL's origin.";
     };
   };
 
@@ -129,6 +145,10 @@ in
       {
         assertion = cfg.authValidateURL == null || cfg.publicHostname != null;
         message = "services.forge.publicHostname must be set when services.forge.authValidateURL is set, so login redirects name the public host.";
+      }
+      {
+        assertion = cfg.authValidateURL == null || cfg.authCookies != [ ];
+        message = "services.forge.authCookies must name at least one cookie when services.forge.authValidateURL is set.";
       }
     ];
 
@@ -176,6 +196,9 @@ in
         FORGE_PUBLIC_HOSTNAME = cfg.publicHostname;
       } // lib.optionalAttrs (cfg.authValidateURL != null) {
         FORGE_AUTH_VALIDATE_URL = cfg.authValidateURL;
+        FORGE_AUTH_COOKIES = lib.concatStringsSep " " cfg.authCookies;
+      } // lib.optionalAttrs (cfg.authLoginURL != null) {
+        FORGE_AUTH_LOGIN_URL = cfg.authLoginURL;
       };
 
       serviceConfig = {

@@ -58,21 +58,34 @@ services.forge = {
 The value is exported as `FORGE_PUBLIC_HOSTNAME`. It must be a bare hostname,
 with no scheme, port, or path. It is used for clone URLs and login redirects.
 
-## Web login gate
+## Login gate
 
-The web UI is gated by charlesragone-auth, the single-user login. forge sends
-the browser's `cr_session` cookie to `services.forge.authValidateURL`
-(default `https://auth.charlesragone.com/auth/validate`):
+All of forge sits behind a pluggable login. Any provider that offers a
+forward-auth endpoint works (200 for a valid session, 401 otherwise):
+
+```nix
+services.forge = {
+  authValidateURL = "https://auth.example.com/auth/validate";
+  authCookies = [ "session" ];                 # sent to the validate URL, nothing else
+  authLoginURL = "https://auth.example.com/";  # optional
+};
+```
 
 - `200`: the request continues.
-- `401`, or no cookie: the browser is redirected to the login page on the same
-  origin, `…/?rd=<the requested URL on publicHostname>`.
+- `401`, or no cookie: browsers are redirected to the login page with
+  `?rd=<the requested URL on publicHostname>`. API and git callers get `401`.
 - Any other answer, or no answer: `503`. The gate fails closed.
+- A request with a forge token (`Authorization: Bearer`, or the git password)
+  passes the gate if the token is valid, so the CLI and git keep working. An
+  invalid token gets `401`.
 
-`/healthz`, `/api/...` and `/git/...` are not gated. They keep their own
-auth (a forge token for writes). Set `authValidateURL = null;` only for local
-testing, because the web UI is then open to anyone who can reach forge.
-The gate requires `publicHostname`.
+Only `/healthz` is outside the gate. Anonymous clone and anonymous API reads
+are therefore off while the gate is on. Set `authValidateURL = null;` only for
+local testing. The gate requires `publicHostname`.
+
+To use another provider in Go instead, implement the `Authenticator`
+interface in `auth.go` and set `server.authn`.
+
 ## Collaborators
 
 The repo owner can always push. The owner can give other users push access:
