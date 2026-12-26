@@ -29,6 +29,10 @@
 //	FORGE_AUTH_LOGIN_URL     login page for browsers (default: root of the validate URL's origin)
 //	FORGE_AUTH_IDENTITY_HEADER  validate response header with the stable user id. Browser sign-in
 //	                         needs it, then the id must be linked (forge identity link)
+//	FORGE_WEBHOOK_KEY_FILE   file holding the 32-byte key (base64) that seals webhook secrets.
+//	                         Without it, webhooks cannot be created.
+//	FORGE_WEBHOOK_ALLOWED_NETS  CIDRs that hooks may reach even when private, e.g. "192.168.10.0/24".
+//	                         Empty allows no private network.
 //	-data                    directory holding the bare git repositories (default ./data/repos)
 //
 // With the login gate on, everything but /healthz needs either a login session
@@ -129,6 +133,18 @@ func main() {
 	}
 
 	s := &server{db: db, reposDir: *dataDir, publicHostname: os.Getenv("FORGE_PUBLIC_HOSTNAME")}
+	if keyFile := os.Getenv("FORGE_WEBHOOK_KEY_FILE"); keyFile != "" {
+		box, err := loadSecretBox(keyFile)
+		if err != nil {
+			fatal("webhook key", err)
+		}
+		s.webhookBox = box
+	}
+	nets, err := parseAllowedNets(os.Getenv("FORGE_WEBHOOK_ALLOWED_NETS"))
+	if err != nil {
+		fatal("webhook allow-list", err)
+	}
+	s.webhookNets = nets
 	go s.auditRetentionLoop()
 	go s.eventRetentionLoop()
 	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
