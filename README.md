@@ -101,7 +101,9 @@ An identity with no link gets `403` in the browser. Tokens still work for the
 CLI, git and the API.
 
 To use another provider in Go instead, implement the `Authenticator`
-interface in `auth.go` and set `server.authn`.
+interface in `auth.go` and set `server.authn`. An allowed `Verdict` carries
+`Identity`, the provider's opaque id for the login. Any provider that fills it
+in can be linked with `forge identity link`. Session code never looks inside it.
 
 ## Collaborators
 

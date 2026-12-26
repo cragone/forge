@@ -55,11 +55,11 @@ func TestIdentityFromGateAnswer(t *testing.T) {
 		}
 		return r
 	}
-	if v, id, err := authn.AuthenticateIdentity(req("linked")); err != nil || v != Allow || id != "id-alice" {
-		t.Fatalf("linked: verdict %v identity %q err %v", v, id, err)
+	if v, err := authn.Authenticate(req("linked")); err != nil || !v.Allowed || v.Identity != "id-alice" {
+		t.Fatalf("linked: verdict %+v err %v", v, err)
 	}
-	if v, id, err := authn.AuthenticateIdentity(req("nobody")); err != nil || v != NeedsLogin || id != "" {
-		t.Fatalf("no login: verdict %v identity %q err %v", v, id, err)
+	if v, err := authn.Authenticate(req("nobody")); err != nil || v != NeedsLogin {
+		t.Fatalf("no login: verdict %+v err %v", v, err)
 	}
 
 	// Without an identity header configured, an allowed request names no one.
@@ -67,8 +67,8 @@ func TestIdentityFromGateAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, id, err := plain.AuthenticateIdentity(req("linked")); err != nil || v != Allow || id != "" {
-		t.Fatalf("no header configured: verdict %v identity %q err %v", v, id, err)
+	if v, err := plain.Authenticate(req("linked")); err != nil || !v.Allowed || v.Identity != "" {
+		t.Fatalf("no header configured: verdict %+v err %v", v, err)
 	}
 
 	// An identity longer than the limit fails closed.
@@ -80,7 +80,7 @@ func TestIdentityFromGateAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := longAuthn.AuthenticateIdentity(req("x")); err == nil {
+	if _, err := longAuthn.Authenticate(req("x")); err == nil {
 		t.Fatal("over-long identity was accepted")
 	}
 

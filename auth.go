@@ -15,15 +15,24 @@ import (
 )
 
 // Verdict is an Authenticator's answer for one request.
-type Verdict int
+type Verdict struct {
+	// Allowed lets the request through. False means the caller has no valid
+	// session, and browsers are sent to the login page.
+	Allowed bool
+	// Identity is the provider's opaque, stable id for the login. It is set
+	// only when Allowed, and empty when the provider names no one. forge keys
+	// browser sessions and identity links on it, and never looks inside it.
+	Identity string
+}
 
-const (
-	// Allow lets the request through.
-	Allow Verdict = iota
-	// NeedsLogin means the caller has no valid session. Browsers are sent to
-	// the login page.
-	NeedsLogin
-)
+// NeedsLogin is the verdict for a caller with no valid session.
+var NeedsLogin = Verdict{}
+
+// Allow is the verdict that lets a request through. identity is the
+// provider's opaque id for the login, or "" when the provider names none.
+func Allow(identity string) Verdict {
+	return Verdict{Allowed: true, Identity: identity}
+}
 
 // Authenticator is the pluggable login check in front of all of forge. Any
 // identity provider fits by implementing it. An error means the provider could
@@ -33,13 +42,6 @@ type Authenticator interface {
 	// LoginURL is where to send a browser that needs to log in. returnTo is
 	// the page it asked for.
 	LoginURL(returnTo string) string
-}
-
-// identityAuthenticator is implemented by providers that also name the
-// identity behind an allowed request. The gate uses it when present. The
-// Authenticator interface itself does not change.
-type identityAuthenticator interface {
-	AuthenticateIdentity(r *http.Request) (Verdict, string, error)
 }
 
 // maxIdentityLen bounds the identity value a provider may send.
@@ -136,16 +138,11 @@ func (f *forwardAuth) LoginURL(returnTo string) string {
 	return f.loginURL + sep + "rd=" + url.QueryEscape(returnTo)
 }
 
+// Authenticate sends the session cookies to the validate endpoint. On 200 the
+// request is allowed. The identity is the response header named by
+// identityHeader, when one is configured. It comes from the provider's answer,
+// never from the request.
 func (f *forwardAuth) Authenticate(r *http.Request) (Verdict, error) {
-	v, _, err := f.AuthenticateIdentity(r)
-	return v, err
-}
-
-// AuthenticateIdentity is Authenticate, and also returns the identity the
-// provider named on an allowed request. It is empty when no identity header is
-// configured or the provider sent none. The identity comes from the provider's
-// answer, never from the request.
-func (f *forwardAuth) AuthenticateIdentity(r *http.Request) (Verdict, string, error) {
 	var sent []*http.Cookie
 	for _, name := range f.cookies {
 		if c, err := r.Cookie(name); err == nil && c.Value != "" {
@@ -153,20 +150,20 @@ func (f *forwardAuth) AuthenticateIdentity(r *http.Request) (Verdict, string, er
 		}
 	}
 	if len(sent) == 0 {
-		return NeedsLogin, "", nil // no network call
+		return NeedsLogin, nil // no network call
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.validateURL, nil)
 	if err != nil {
-		return NeedsLogin, "", err
+		return NeedsLogin, err
 	}
 	for _, c := range sent {
 		req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 	}
 	resp, err := authClient.Do(req)
 	if err != nil {
-		return NeedsLogin, "", err
+		return NeedsLogin, err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -176,14 +173,14 @@ func (f *forwardAuth) AuthenticateIdentity(r *http.Request) (Verdict, string, er
 		if f.identityHeader != "" {
 			identity = strings.TrimSpace(resp.Header.Get(f.identityHeader))
 			if len(identity) > maxIdentityLen {
-				return NeedsLogin, "", fmt.Errorf("auth provider sent an identity longer than %d bytes", maxIdentityLen)
+				return NeedsLogin, fmt.Errorf("auth provider sent an identity longer than %d bytes", maxIdentityLen)
 			}
 		}
-		return Allow, identity, nil
+		return Allow(identity), nil
 	case http.StatusUnauthorized:
-		return NeedsLogin, "", nil
+		return NeedsLogin, nil
 	}
-	return NeedsLogin, "", fmt.Errorf("auth provider answered %d", resp.StatusCode)
+	return NeedsLogin, fmt.Errorf("auth provider answered %d", resp.StatusCode)
 }
 
 // exemptFromLogin reports whether a request is served without the gate. Only
@@ -230,13 +227,13 @@ func (s *server) loginGate() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
-		verdict, identity, err := s.checkLogin(c.Request)
+		verdict, err := s.authn.Authenticate(c.Request)
 		switch {
 		case err != nil:
 			slog.Warn("login check failed", "error", err)
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "login check unavailable"})
-		case verdict == Allow:
-			c.Set(gateIdentityKey, identity)
+		case verdict.Allowed:
+			c.Set(gateIdentityKey, verdict.Identity)
 			c.Next()
 		case isMachinePath(c.Request.URL.Path):
 			c.Header("WWW-Authenticate", `Basic realm="forge"`)
@@ -248,19 +245,9 @@ func (s *server) loginGate() gin.HandlerFunc {
 }
 
 // gateIdentityKey is the gin context key under which the gate stores the
-// identity the provider named for an allowed request. It is empty when the
+// opaque identity from an allowed request's Verdict. It is empty when the
 // provider names none.
 const gateIdentityKey = "gate_identity"
-
-// checkLogin asks the Authenticator for a verdict and, when it can, the
-// identity behind it.
-func (s *server) checkLogin(r *http.Request) (Verdict, string, error) {
-	if ia, ok := s.authn.(identityAuthenticator); ok {
-		return ia.AuthenticateIdentity(r)
-	}
-	v, err := s.authn.Authenticate(r)
-	return v, "", err
-}
 
 // validToken reports whether token is a valid forge token.
 func (s *server) validToken(token string) bool {
