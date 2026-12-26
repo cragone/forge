@@ -206,6 +206,14 @@ func (s *server) routes() *gin.Engine {
 	api.POST("/repos/:name/members", s.requireAuth(), s.addMember)
 	api.DELETE("/repos/:name/members/:user", s.requireAuth(), s.removeMember)
 	api.GET("/repos/:name/audit", s.requireAuth(), s.listAudit)
+	api.GET("/repos/:name/issues", s.listIssues)
+	api.POST("/repos/:name/issues", s.requireAuth(), s.createIssue)
+	api.GET("/repos/:name/issues/:number", s.getIssue)
+	api.PATCH("/repos/:name/issues/:number", s.requireAuth(), s.updateIssue)
+	api.GET("/repos/:name/issues/:number/comments", s.listComments)
+	api.POST("/repos/:name/issues/:number/comments", s.requireAuth(), s.createComment)
+	api.PATCH("/repos/:name/issues/:number/comments/:id", s.requireAuth(), s.updateComment)
+	api.DELETE("/repos/:name/issues/:number/comments/:id", s.requireAuth(), s.deleteComment)
 
 	// Git over smart HTTP. Access is checked by gitAccess.
 	r.Any("/git/*path", s.gitAccess(), limitGitBody(), gin.WrapH(s.gitHTTP()))
