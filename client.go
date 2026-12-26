@@ -5,6 +5,7 @@ package main
 // open the database.
 //
 //	forge board show <repo> [--week YYYY-Www|unscheduled] [--json]
+//	forge whoami [--json]
 //
 // Configuration comes from FORGE_URL and FORGE_TOKEN, or from
 // ~/.config/forge/config.toml (or $XDG_CONFIG_HOME/forge/config.toml). The
@@ -29,7 +30,7 @@ import (
 )
 
 // clientCommands are the first arguments that select the remote CLI.
-var clientCommands = map[string]bool{"board": true, "repo": true, "ssh-key": true}
+var clientCommands = map[string]bool{"board": true, "repo": true, "ssh-key": true, "whoami": true}
 
 // clientConfig is where the server is and how to authenticate.
 type clientConfig struct {
@@ -167,8 +168,16 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 
 // runClient runs a remote CLI command and returns the exit code.
 func runClient(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		fmt.Fprintln(stderr, "usage: forge board ... | forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json] | forge whoami [--json]")
+		return 2
+	}
+	switch args[0] {
+	case "whoami":
+		return runWhoami(args[1:], stdout, stderr)
+	}
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: forge board ... | forge repo create|member|audit ...")
+		fmt.Fprintln(stderr, "usage: forge board ... | forge repo create|member|audit ... | forge ssh-key ... | forge whoami [--json]")
 		return 2
 	}
 	switch args[0] {

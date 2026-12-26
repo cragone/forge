@@ -192,6 +192,9 @@ func (s *server) routes() *gin.Engine {
 	r.NoRoute(s.serveUI())
 
 	api := r.Group("/api", limitAPIBody())
+	api.GET("/session", s.getSession)
+	api.POST("/session", s.createSession)
+	api.POST("/session/logout", s.requireSession(), s.logoutSession)
 	api.GET("/repos", s.listRepos)
 	api.POST("/repos", s.requireAuth(), s.createRepo)
 	api.PATCH("/repos/:name", s.requireAuth(), s.updateRepo)

@@ -1,7 +1,36 @@
+import { useState } from "react";
 import { usePathname } from "./router.js";
 import Link from "./ui/Link.jsx";
+import Button from "./ui/Button.jsx";
+import Alert from "./ui/Alert.jsx";
 import RepoList from "./pages/RepoList.jsx";
 import Repo from "./pages/Repo.jsx";
+import Login from "./pages/Login.jsx";
+import { signOut, useSession } from "./session.js";
+
+// Header shows who is signed in, with sign out, or a sign-in link.
+function Account({ session, refresh }) {
+  const [error, setError] = useState("");
+  if (!session) {
+    return <Link to="/login">Sign in</Link>;
+  }
+  const out = async () => {
+    setError("");
+    try {
+      await signOut(session.csrf_token);
+      refresh();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <span className="font-mono text-sm">{session.user}</span>
+      <Button onClick={out}>Sign out</Button>
+      {error && <Alert>{error}</Alert>}
+    </div>
+  );
+}
 
 // route maps a URL path to a page. Repo names never contain "/", so the
 // name is the first segment after /r/.
@@ -16,22 +45,26 @@ function route(path) {
     const file = m[3] ? decodeURIComponent(m[3]) : "";
     return { page: "repo", name: decodeURIComponent(m[1]), view, path: file.replace(/\/+$/, "") };
   }
+  if (/^\/login\/?$/.test(path)) return { page: "login" };
   return { page: "list" };
 }
 
 export default function App() {
   const path = usePathname();
   const r = route(path);
+  const { session, refresh } = useSession();
   return (
     <div className="min-h-screen bg-base-100">
-      <header className="navbar bg-base-200 px-4">
+      <header className="navbar bg-base-200 px-4 justify-between">
         <Link to="/" className="text-lg font-semibold no-underline">
           forge
         </Link>
+        <Account session={session} refresh={refresh} />
       </header>
       <main className="max-w-5xl mx-auto p-4">
         {r.page === "list" && <RepoList />}
         {r.page === "repo" && <Repo name={r.name} view={r.view} path={r.path} />}
+        {r.page === "login" && <Login onSignedIn={refresh} />}
       </main>
     </div>
   );
