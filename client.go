@@ -177,7 +177,7 @@ func runClient(args []string, stdout, stderr io.Writer) int {
 		return runWhoami(args[1:], stdout, stderr)
 	}
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: forge board ... | forge repo create|member|audit ... | forge ssh-key ... | forge whoami [--json]")
+		fmt.Fprintln(stderr, "usage: forge board ... | forge repo list|create|update|delete|member|audit ... (see forge repo) | forge ssh-key ... | forge whoami [--json]")
 		return 2
 	}
 	switch args[0] {
