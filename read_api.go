@@ -146,9 +146,11 @@ func (s *server) commitDetail(c *gin.Context) {
 	})
 }
 
-// raw streams a file's bytes. It is served as text/plain with nosniff, so a
-// browser never renders repo content as HTML. Unlike blob it has no size cap:
-// the content is streamed from git, not held in memory.
+// maxRawBytes caps the file returned by the raw endpoint.
+const maxRawBytes = 1 << 20 // 1 MiB
+
+// raw returns a file's bytes. It is served as text/plain with nosniff, so a
+// browser never renders repo content as HTML. Files over maxRawBytes get 413.
 func (s *server) raw(c *gin.Context) {
 	dir, ok := s.repoDir(c)
 	if !ok {
@@ -167,6 +169,11 @@ func (s *server) raw(c *gin.Context) {
 	kind, err := gitIn(dir, "cat-file", "-t", spec)
 	if err != nil || strings.TrimSpace(string(kind)) != "blob" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+		return
+	}
+	size, err := gitIn(dir, "cat-file", "-s", spec)
+	if err != nil || atoi64(strings.TrimSpace(string(size))) > maxRawBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large to display"})
 		return
 	}
 	cmd := exec.CommandContext(c.Request.Context(), "git", "-C", dir, "cat-file", "blob", spec)

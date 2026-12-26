@@ -145,6 +145,7 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/branches", s.branches)
 	api.GET("/repos/:name/tags", s.tags)
 	api.GET("/repos/:name/raw", s.raw)
+	api.GET("/repos/:name/readme", s.readme)
 	api.GET("/repos/:name/tree", s.tree)
 	api.GET("/repos/:name/blob", s.blob)
 	api.GET("/repos/:name/members", s.requireAuth(), s.listMembers)
