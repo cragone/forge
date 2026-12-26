@@ -179,51 +179,6 @@ func runClient(args []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
-// runBoard handles `forge board ...`.
-func runBoard(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "show" {
-		fmt.Fprintln(stderr, "usage: forge board show <repo> [--week YYYY-Www|unscheduled] [--json]")
-		return 2
-	}
-	fs := flag.NewFlagSet("forge board show", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	week := fs.String("week", "", "show only cards in this ISO week (YYYY-Www) or 'unscheduled'")
-	asJSON := fs.Bool("json", false, "print the server's JSON")
-	pos, err := parseInterleaved(fs, args[1:])
-	if err != nil {
-		return 2
-	}
-	if len(pos) != 1 {
-		fmt.Fprintln(stderr, "usage: forge board show <repo> [--week YYYY-Www|unscheduled] [--json]")
-		return 2
-	}
-	repo := pos[0]
-	if !nameRe.MatchString(repo) {
-		fmt.Fprintln(stderr, "invalid repo name")
-		return 2
-	}
-	cfg, err := loadConfig()
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	path := "/api/repos/" + url.PathEscape(repo) + "/board"
-	if *week != "" {
-		path += "?week=" + url.QueryEscape(*week)
-	}
-	var raw json.RawMessage
-	if err := apiCall(cfg, http.MethodGet, path, nil, &raw); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if *asJSON {
-		stdout.Write(raw)
-		fmt.Fprintln(stdout)
-		return 0
-	}
-	return printBoard(raw, stdout, stderr)
-}
-
 // printBoard writes the board as plain text: one block per column.
 func printBoard(raw json.RawMessage, stdout, stderr io.Writer) int {
 	var board struct {
