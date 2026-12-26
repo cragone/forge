@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJSON, getText, repoPath } from "../api.js";
 import Alert from "../ui/Alert.jsx";
+import Board from "./Board.jsx";
 import Link from "../ui/Link.jsx";
 import Loading from "../ui/Loading.jsx";
 import Table from "../ui/Table.jsx";
@@ -16,10 +17,12 @@ export default function Repo({ name, view, path }) {
       <nav className="tabs tabs-border my-4" aria-label="Repository">
         <Link className="tab" to={`/r/${encodeURIComponent(name)}`}>Files</Link>
         <Link className="tab" to={`/r/${encodeURIComponent(name)}/commits`}>Commits</Link>
+        <Link className="tab" to={`/r/${encodeURIComponent(name)}/board`}>Board</Link>
       </nav>
       {view === "commits" && <CommitLog name={name} />}
       {view === "tree" && <Tree name={name} path={path} />}
       {view === "blob" && <Blob name={name} path={path} />}
+      {view === "board" && <Board name={name} />}
     </section>
   );
 }
