@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/cgi"
-	"net/url"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -56,10 +55,12 @@ type server struct {
 	db       *gorm.DB
 	reposDir string
 
-	// Web login gate (auth.go). A nil authValidate disables it.
-	authValidate   *url.URL // charlesragone-auth /auth/validate
-	loginPage      string   // charlesragone-auth login page, derived from authValidate
-	publicHostname string   // public hostname used for the rd= return URL
+	// Login gate in front of everything but /healthz (auth.go). A nil authn
+	// disables it.
+	authn          Authenticator
+	publicHostname string // public hostname used for the rd= return URL
+	// tokenCheck replaces the database token lookup in the gate. Tests only.
+	tokenCheck func(token string) bool
 
 	// Failed token attempts per client address (security.go). Zero value is ready.
 	tokenFails attemptLimiter

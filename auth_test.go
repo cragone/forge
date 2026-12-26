@@ -13,8 +13,8 @@ import (
 
 const testPublicHost = "forge.example.test"
 
-// gateServer returns a server gated by a fake charlesragone-auth. The fake
-// answers with status, and counts the calls it receives.
+// gateServer returns a server gated by a fake auth provider. The fake answers
+// with status, and counts the calls it receives.
 func gateServer(t *testing.T, status int) (*server, *atomic.Int32, *httptest.Server) {
 	t.Helper()
 	var calls atomic.Int32
@@ -31,14 +31,14 @@ func gateServer(t *testing.T, status int) (*server, *atomic.Int32, *httptest.Ser
 	}))
 	t.Cleanup(fake.Close)
 
-	validate, err := parseValidateURL(fake.URL + "/auth/validate")
+	authn, err := newForwardAuth(fake.URL+"/auth/validate", "", []string{"cr_session"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &server{
-		authValidate:   validate,
-		loginPage:      loginURL(validate),
+		authn:          authn,
 		publicHostname: testPublicHost,
+		tokenCheck:     func(tok string) bool { return tok == "forge-token" },
 	}
 	return s, &calls, fake
 }
@@ -64,7 +64,7 @@ func doGet(t *testing.T, r http.Handler, target string, cookie string) *httptest
 	return rec
 }
 
-func TestLoginGateDisabledWithoutValidateURL(t *testing.T) {
+func TestLoginGateDisabledWithoutAuthenticator(t *testing.T) {
 	s := &server{}
 	rec := doGet(t, gateEngine(s), "/", "")
 	if rec.Code != http.StatusOK {
@@ -81,7 +81,7 @@ func TestLoginGateRedirectsWithoutCookie(t *testing.T) {
 	}
 	loc := rec.Header().Get("Location")
 	wantRD := "https://" + testPublicHost + "/repos/demo?tab=log"
-	prefix := s.loginPage + "?rd="
+	prefix := s.authn.(*forwardAuth).loginURL + "?rd="
 	if !strings.HasPrefix(loc, prefix) {
 		t.Fatalf("Location = %q, want the login page %q", loc, prefix)
 	}
@@ -122,7 +122,7 @@ func TestLoginGateInvalidSessionRedirects(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302", rec.Code)
 	}
-	if !strings.HasPrefix(rec.Header().Get("Location"), s.loginPage+"?rd=") {
+	if !strings.HasPrefix(rec.Header().Get("Location"), s.authn.(*forwardAuth).loginURL+"?rd=") {
 		t.Fatalf("Location = %q", rec.Header().Get("Location"))
 	}
 }
@@ -151,35 +151,55 @@ func TestLoginGateFailsClosed(t *testing.T) {
 func TestLoginGateUnreachableAuthFailsClosed(t *testing.T) {
 	fake := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	fake.Close() // nothing listens here any more
-	validate, err := parseValidateURL(fake.URL + "/auth/validate")
+	authn, err := newForwardAuth(fake.URL+"/auth/validate", "", []string{"cr_session"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &server{authValidate: validate, loginPage: loginURL(validate), publicHostname: testPublicHost}
+	s := &server{authn: authn, publicHostname: testPublicHost}
 	rec := doGet(t, gateEngine(s), "/", "cr_session=good-token")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
 	}
 }
 
-func TestLoginGateExemptPathsSkipTheGate(t *testing.T) {
+func TestLoginGateOnlyHealthzIsExempt(t *testing.T) {
 	s, calls, _ := gateServer(t, http.StatusUnauthorized)
 	r := gateEngine(s)
-	for _, p := range []string{
-		"/healthz",
-		"/api",
-		"/api/repos",
-		"/api/repos/demo/commits",
-		"/git",
-		"/git/demo.git/info/refs",
-	} {
+	if rec := doGet(t, r, "/healthz", ""); rec.Code != http.StatusOK {
+		t.Errorf("/healthz: status = %d, want 200", rec.Code)
+	}
+	for _, p := range []string{"/api", "/api/repos", "/api/repos/demo/commits", "/git", "/git/demo.git/info/refs"} {
 		rec := doGet(t, r, p, "")
-		if rec.Code != http.StatusOK {
-			t.Errorf("%s: status = %d, want 200 (exempt from the login)", p, rec.Code)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: status = %d, want 401 (gated, no redirect for machines)", p, rec.Code)
 		}
 	}
 	if n := calls.Load(); n != 0 {
-		t.Fatalf("validate called %d times for exempt paths", n)
+		t.Fatalf("validate called %d times for cookie-less requests", n)
+	}
+}
+
+func TestLoginGateForgeTokens(t *testing.T) {
+	s, calls, _ := gateServer(t, http.StatusUnauthorized)
+	r := gateEngine(s)
+	get := func(path, token string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := get("/api/repos", "forge-token"); code != http.StatusOK {
+		t.Errorf("valid token: status = %d, want 200", code)
+	}
+	if code := get("/api/repos", "bogus"); code != http.StatusUnauthorized {
+		t.Errorf("bogus token: status = %d, want 401", code)
+	}
+	if code := get("/", "bogus"); code != http.StatusUnauthorized {
+		t.Errorf("bogus token on UI: status = %d, want 401", code)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("validate called %d times for token requests", n)
 	}
 }
 
@@ -200,30 +220,38 @@ func TestLoginGateTraversalIsGated(t *testing.T) {
 	}
 }
 
-func TestParseValidateURL(t *testing.T) {
-	good := []string{
-		"https://auth.charlesragone.com/auth/validate",
-		"http://127.0.0.1:9000/auth/validate",
-	}
+func TestNewForwardAuth(t *testing.T) {
+	cookies := []string{"cr_session"}
+	good := []string{"https://auth.example/auth/validate", "http://127.0.0.1:9000/auth/validate"}
 	for _, raw := range good {
-		if _, err := parseValidateURL(raw); err != nil {
-			t.Errorf("parseValidateURL(%q): %v", raw, err)
+		if _, err := newForwardAuth(raw, "", cookies); err != nil {
+			t.Errorf("newForwardAuth(%q): %v", raw, err)
 		}
 	}
-	bad := []string{"", "auth.charlesragone.com/auth/validate", "ftp://auth.example/x", "https:///validate", "://bad"}
+	bad := []string{"", "auth.example/auth/validate", "ftp://auth.example/x", "https:///validate", "://bad"}
 	for _, raw := range bad {
-		if _, err := parseValidateURL(raw); err == nil {
-			t.Errorf("parseValidateURL(%q) accepted an invalid URL", raw)
+		if _, err := newForwardAuth(raw, "", cookies); err == nil {
+			t.Errorf("newForwardAuth(%q) accepted an invalid URL", raw)
 		}
+	}
+	if _, err := newForwardAuth(good[0], "", nil); err == nil {
+		t.Error("no cookie names accepted")
+	}
+	if _, err := newForwardAuth(good[0], "ftp://login", cookies); err == nil {
+		t.Error("bad login URL accepted")
 	}
 }
 
-func TestLoginURLIsSameOrigin(t *testing.T) {
-	u, err := parseValidateURL("https://auth.charlesragone.com/auth/validate?x=1")
+func TestForwardAuthLoginURL(t *testing.T) {
+	f, err := newForwardAuth("https://auth.example/auth/validate?x=1", "", []string{"c"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := loginURL(u); got != "https://auth.charlesragone.com/" {
-		t.Fatalf("loginURL = %q", got)
+	if got := f.LoginURL("https://a/b"); got != "https://auth.example/?rd=https%3A%2F%2Fa%2Fb" {
+		t.Errorf("default login URL = %q", got)
+	}
+	f, _ = newForwardAuth("https://auth.example/v", "https://login.example/in?app=1", []string{"c"})
+	if got := f.LoginURL("https://a"); got != "https://login.example/in?app=1&rd=https%3A%2F%2Fa" {
+		t.Errorf("explicit login URL = %q", got)
 	}
 }
