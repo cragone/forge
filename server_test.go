@@ -1,11 +1,15 @@
 package main
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 func TestRepoFromGitPath(t *testing.T) {
@@ -115,5 +119,43 @@ func TestRefValidation(t *testing.T) {
 		if got != tc.want || ok != tc.ok {
 			t.Errorf("ref(%q) = (%q, %v), want (%q, %v)", tc.query, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// TestHealthzUnavailable checks that /healthz reports 503 when the database
+// cannot be reached. Nothing listens on port 1. DisableAutomaticPing keeps
+// gorm from failing at Open, so the error surfaces in the health check.
+func TestHealthzUnavailable(t *testing.T) {
+	sqlDB, err := sql.Open("pgx", "postgres://forge@127.0.0.1:1/forge?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{db: db, reposDir: t.TempDir()}
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+}
+
+// TestHealthzOK runs only when FORGE_TEST_DSN points at a database.
+func TestHealthzOK(t *testing.T) {
+	dsn := os.Getenv("FORGE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("FORGE_TEST_DSN not set")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{db: db, reposDir: t.TempDir()}
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 }

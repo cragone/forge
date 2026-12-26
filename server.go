@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/cgi"
 	"os/exec"
@@ -102,7 +104,8 @@ func (s *server) requireAuth() gin.HandlerFunc {
 
 func (s *server) routes() *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery())
+	r.Use(requestLogger(), recoverPanic())
+	r.GET("/healthz", s.healthz)
 
 	api := r.Group("/api")
 	api.GET("/repos", s.listRepos)
@@ -381,4 +384,21 @@ func (s *server) blob(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
+}
+
+// healthz reports whether the database answers a ping. It is unauthenticated,
+// so the response carries no error details.
+func (s *server) healthz(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	sqlDB, err := s.db.DB()
+	if err == nil {
+		err = sqlDB.PingContext(ctx)
+	}
+	if err != nil {
+		slog.Warn("health check failed", "error", err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }

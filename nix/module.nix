@@ -2,6 +2,38 @@
 
 let
   cfg = config.services.forge;
+
+  backupScript = pkgs.writeShellApplication {
+    name = "forge-backup";
+    runtimeInputs = [
+      config.services.postgresql.package
+      pkgs.gnutar
+      pkgs.gzip
+      pkgs.coreutils
+      pkgs.findutils
+    ];
+    text = ''
+      dir=${lib.escapeShellArg (toString cfg.backup.directory)}
+      keep=${toString cfg.backup.keep}
+      stamp=$(date -u +%Y%m%dT%H%M%SZ)
+      work="$dir/$stamp.partial"
+
+      # Remove the partial set on any exit. After the final mv it is a no-op.
+      trap 'rm -rf "$work"' EXIT
+      mkdir -p "$work"
+
+      # Peer auth over the unix socket: this runs as the forge user, which is
+      # also the forge database role, so no password is needed.
+      pg_dump -h /run/postgresql -U forge -Fc -f "$work/database.dump" forge
+      tar -C ${lib.escapeShellArg (toString cfg.dataDir)} -czf "$work/repos.tar.gz" repos
+
+      mv "$work" "$dir/$stamp"
+
+      # Keep the newest $keep sets. Names sort by time (UTC timestamp).
+      find "$dir" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*T*Z' \
+        | sort | head -n "-$keep" | xargs -r rm -rf --
+    '';
+  };
 in
 {
   options.services.forge = {
@@ -27,6 +59,32 @@ in
       type = lib.types.path;
       default = "/var/lib/forge";
       description = "Holds the bare git repositories under repos/.";
+    };
+
+    backup = {
+      enable = lib.mkEnableOption "nightly backups of the forge database and repositories";
+
+      directory = lib.mkOption {
+        type = lib.types.path;
+        default = "/var/backup/forge";
+        description = ''
+          Target directory for backups. Each run writes one timestamped
+          directory containing database.dump (pg_dump custom format) and
+          repos.tar.gz. Owned by the forge user.
+        '';
+      };
+
+      calendar = lib.mkOption {
+        type = lib.types.str;
+        default = "*-*-* 03:00:00";
+        description = "systemd OnCalendar expression for when the backup runs.";
+      };
+
+      keep = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 14;
+        description = "Number of backup sets to keep. Older sets are deleted after each run.";
+      };
     };
   };
 
@@ -55,7 +113,8 @@ in
     systemd.tmpfiles.rules = [
       "d ${cfg.dataDir} 0750 forge forge -"
       "d ${cfg.dataDir}/repos 0750 forge forge -"
-    ];
+    ] ++ lib.optional cfg.backup.enable
+      "d ${cfg.backup.directory} 0750 forge forge -";
 
     systemd.services.forge = {
       description = "forge git server";
@@ -85,6 +144,35 @@ in
         ProtectHome = true;
         PrivateTmp = true;
         ReadWritePaths = [ cfg.dataDir ];
+      };
+    };
+
+    systemd.services.forge-backup = lib.mkIf cfg.backup.enable {
+      description = "forge backup (database and repositories)";
+      after = [ "postgresql.service" ];
+      requires = [ "postgresql.service" ];
+
+      serviceConfig = {
+        Type = "oneshot";
+        User = "forge";
+        Group = "forge";
+        ExecStart = "${backupScript}/bin/forge-backup";
+
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        ReadOnlyPaths = [ cfg.dataDir ];
+        ReadWritePaths = [ cfg.backup.directory ];
+      };
+    };
+
+    systemd.timers.forge-backup = lib.mkIf cfg.backup.enable {
+      description = "nightly forge backup";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = cfg.backup.calendar;
+        Persistent = true;
       };
     };
   };

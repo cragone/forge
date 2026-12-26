@@ -1,4 +1,4 @@
-{ lib, buildGoModule }:
+{ lib, buildGoModule, git }:
 
 buildGoModule {
   pname = "forge";
@@ -10,6 +10,9 @@ buildGoModule {
 
   # No cgo: the database driver is pure Go (pgx via gorm's postgres driver).
   env.CGO_ENABLED = "0";
+
+  # Tests and the server shell out to git.
+  nativeCheckInputs = [ git ];
 
   ldflags = [ "-s" "-w" ];
 
