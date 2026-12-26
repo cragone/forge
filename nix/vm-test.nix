@@ -15,16 +15,20 @@
       publicHostname = "forge.example.test";
       authValidateURL = "https://auth.example.test/auth/validate";
       authCookies = [ "session" ];
+      ssh.enable = true;
     };
 
     environment.systemPackages = [
       config.services.forge.package
       pkgs.git
       pkgs.curl
+      pkgs.openssh
     ];
   };
 
   testScript = ''
+    import json
+
     dsn = "postgres://forge@/forge?host=/run/postgresql&sslmode=disable"
 
     server.wait_for_unit("postgresql.service")
@@ -78,5 +82,61 @@
             "| grep -q '^302 https://auth.example.test/?rd=https%3A%2F%2Fforge.example.test%2Frepos%2Fdemo$'"
         )
         server.succeed("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz | grep -q '^200$'")
+
+    with subtest("git over SSH: keys come from the database, every key gets the git shell"):
+        server.wait_for_unit("forge-sshd.service")
+        server.wait_for_open_port(2222)
+        opts = "-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes"
+        api = "FORGE_URL=http://127.0.0.1:8080"
+
+        bob_token = server.succeed(
+            f"runuser -u forge -- env FORGE_DSN='{dsn}' forge -create-user bob"
+        ).strip().splitlines()[-1]
+
+        server.succeed("ssh-keygen -q -t ed25519 -N ''' -f /root/id_alice")
+        server.succeed("ssh-keygen -q -t ed25519 -N ''' -f /root/id_bob")
+        server.succeed("ssh-keygen -q -t ed25519 -N ''' -f /root/id_stranger")
+        server.succeed(f"{api} FORGE_TOKEN={token} forge ssh-key add alice /root/id_alice.pub")
+        server.succeed(f"{api} FORGE_TOKEN={bob_token} forge ssh-key add bob /root/id_bob.pub")
+
+        alice = "GIT_SSH_COMMAND='ssh -i /root/id_alice " + opts + "'"
+        bob = "GIT_SSH_COMMAND='ssh -i /root/id_bob " + opts + "'"
+        stranger = "GIT_SSH_COMMAND='ssh -i /root/id_stranger " + opts + "'"
+        url = "ssh://forge@127.0.0.1:2222/demo.git"
+
+        server.succeed(f"cd /root/work && {alice} git push -q {url} main:refs/heads/over-ssh")
+        server.succeed(f"{alice} git clone -q {url} /root/ssh-clone && grep -q hi /root/ssh-clone/hello.txt")
+
+        with subtest("an unregistered key is refused"):
+            server.fail(f"{stranger} git clone -q {url} /root/stranger-clone")
+
+        with subtest("the forced command refuses shells, commands and traversal"):
+            server.fail(f"ssh -i /root/id_alice {opts} forge@127.0.0.1")
+            server.fail(f"ssh -i /root/id_alice {opts} forge@127.0.0.1 id")
+            server.fail(f"ssh -i /root/id_alice {opts} forge@127.0.0.1 'git-upload-pack ../../etc'")
+            server.fail(f"ssh -i /root/id_alice {opts} forge@127.0.0.1 'git-upload-pack /etc/passwd'")
+
+        with subtest("private repos: owner yes, other users no; public repos readable"):
+            server.succeed("echo '{\"name\":\"secret\",\"private\":true}' > /root/secret.json")
+            server.succeed(
+                f"curl -sf -X POST -H 'Authorization: Bearer {token}' -H 'Content-Type: application/json' "
+                "-d @/root/secret.json http://127.0.0.1:8080/api/repos"
+            )
+            server.succeed(
+                f"cd /root/work && {alice} git push -q ssh://forge@127.0.0.1:2222/secret.git main:refs/heads/main"
+            )
+            server.succeed(f"{alice} git clone -q ssh://forge@127.0.0.1:2222/secret.git /root/secret-clone")
+            server.fail(f"{bob} git clone -q ssh://forge@127.0.0.1:2222/secret.git /root/bob-secret")
+            server.succeed(f"{bob} git clone -q {url} /root/bob-demo")
+            server.fail(f"cd /root/work && {bob} git push -q {url} main:refs/heads/bob")
+
+        with subtest("removing a key cuts off access at once"):
+            keys = json.loads(server.succeed(f"{api} FORGE_TOKEN={token} forge ssh-key list alice --json"))
+            server.succeed(f"{api} FORGE_TOKEN={token} forge ssh-key remove alice {keys[0]['id']}")
+            server.fail(f"{alice} git clone -q {url} /root/after-remove")
+
+        with subtest("a disabled user loses access at once"):
+            server.succeed(f"runuser -u forge -- env FORGE_DSN='{dsn}' forge -disable-user bob")
+            server.fail(f"{bob} git clone -q {url} /root/bob-after-disable")
   '';
 }

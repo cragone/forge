@@ -68,6 +68,8 @@ func parseSSHPublicKey(in string) (parsedSSHKey, error) {
 	if len(in) > maxSSHKeyBytes {
 		return parsedSSHKey{}, errInvalidSSHKey
 	}
+	// A key file ends with a newline. Only the text inside it is checked.
+	in = strings.TrimSpace(in)
 	for _, r := range in {
 		// Tabs and spaces separate fields. Any other control character,
 		// including a newline, would make this more than one key.

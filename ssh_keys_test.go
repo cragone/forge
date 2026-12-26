@@ -98,6 +98,9 @@ func TestParseSSHPublicKeyFixtures(t *testing.T) {
 }
 
 func TestParseSSHPublicKeyAcceptsTypes(t *testing.T) {
+	if _, err := parseSSHPublicKey(fixtureEd25519 + "\n"); err != nil {
+		t.Errorf("key file with trailing newline rejected: %v", err)
+	}
 	good := []string{
 		ed25519Line(t),
 		ecdsaLine(t, "nistp256", elliptic.P256()),

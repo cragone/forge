@@ -12,6 +12,7 @@
 //	                            # (reads FORGE_URL and FORGE_TOKEN or the config file)
 //	forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]
 //	forge ssh-key add <user> <key-file|-> [--json] | list <user> [--json] | remove <user> <id> [--json]
+//	forge ssh-authorized-keys / forge ssh-git-shell: run by sshd, see ssh_git.go
 //
 // Configuration:
 //
@@ -52,6 +53,9 @@ var migrationFS embed.FS
 func main() {
 	if len(os.Args) > 1 && clientCommands[os.Args[1]] {
 		os.Exit(runClient(os.Args[1:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && sshCommands[os.Args[1]] {
+		os.Exit(runSSHHelper(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	addr := flag.String("addr", ":8080", "listen address")
 	dataDir := flag.String("data", "./data/repos", "directory for bare git repositories")
