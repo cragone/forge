@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- forge favicon: a hammer striking an anvil on iron. Palette: iron #1c1c1e, ash #f2efe9, ember #e8602c. -->
+  <rect width="32" height="32" rx="4" fill="#1c1c1e"/>
+  <path d="M5 6 L13 4 L15 10 L7 12 Z" fill="#f2efe9"/>
+  <path d="M12 10 L23 21" stroke="#f2efe9" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M4 21 H27 L24 24 H19 L20 27 H12 L13 24 H8 Z" fill="#e8602c"/>
+  <path d="M22 4 L25 6 M26 9 L29 9 M19 2 L20 0" stroke="#e8602c" stroke-width="1.5" stroke-linecap="round"/>
+</svg>
