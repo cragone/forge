@@ -415,7 +415,10 @@ func (s *server) createIssue(c *gin.Context) {
 		if err := setLabels(tx, issue.ID, labels); err != nil {
 			return err
 		}
-		return setAssignees(tx, issue.ID, assigneeIDs)
+		if err := setAssignees(tx, issue.ID, assigneeIDs); err != nil {
+			return err
+		}
+		return placeNewCard(tx, repo.ID, issue.ID)
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create issue"})
@@ -525,6 +528,11 @@ func (s *server) updateIssue(c *gin.Context) {
 		}
 		if in.Labels != nil {
 			if err := setLabels(tx, issue.ID, labels); err != nil {
+				return err
+			}
+		}
+		if in.State != nil && *in.State != issue.State {
+			if err := syncIssueCard(tx, issue.ID, *in.State); err != nil {
 				return err
 			}
 		}
