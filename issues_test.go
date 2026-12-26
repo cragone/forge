@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -118,18 +119,18 @@ func TestIssues(t *testing.T) {
 			t.Fatalf("close: %d %s", code, body)
 		}
 		_, body := apiDo(t, http.MethodGet, issues, "", "")
-		var open []issueJSON
+		var open issuePage
 		if err := json.Unmarshal([]byte(body), &open); err != nil {
 			t.Fatal(err)
 		}
-		if len(open) != 1 || open[0].Number != 2 {
-			t.Fatalf("open list %+v, want only #2", open)
+		if len(open.Issues) != 1 || open.Issues[0].Number != 2 {
+			t.Fatalf("open list %+v, want only #2", open.Issues)
 		}
 		_, body = apiDo(t, http.MethodGet, issues+"?state=closed", "", "")
-		var closed []issueJSON
+		var closed issuePage
 		_ = json.Unmarshal([]byte(body), &closed)
-		if len(closed) != 1 || closed[0].Number != 1 || closed[0].ClosedAt == nil {
-			t.Fatalf("closed list %+v, want #1 with closed_at", closed)
+		if len(closed.Issues) != 1 || closed.Issues[0].Number != 1 || closed.Issues[0].ClosedAt == nil {
+			t.Fatalf("closed list %+v, want #1 with closed_at", closed.Issues)
 		}
 		if code, _ := apiDo(t, http.MethodGet, issues+"?state=bogus", "", ""); code != http.StatusBadRequest {
 			t.Fatalf("bad state filter: %d, want 400", code)
@@ -224,4 +225,81 @@ func TestIssues(t *testing.T) {
 // itoa formats a uint for a URL path.
 func itoa(n uint) string {
 	return strconv.FormatUint(uint64(n), 10)
+}
+
+// issuePage is the list response shape.
+type issuePage struct {
+	Issues []issueJSON `json:"issues"`
+	Next   *uint       `json:"next"`
+}
+
+// TestIssueListPaging walks a list with limit and after. It needs
+// FORGE_TEST_DSN and is skipped otherwise.
+func TestIssueListPaging(t *testing.T) {
+	dsn := os.Getenv("FORGE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("FORGE_TEST_DSN not set")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("TRUNCATE repos, users RESTART IDENTITY CASCADE").Error; err != nil {
+		t.Fatal(err)
+	}
+	s := &server{db: db, reposDir: t.TempDir()}
+	srv := httptest.NewServer(s.routes())
+	t.Cleanup(srv.Close)
+	alice, err := newUser(db, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := apiDo(t, http.MethodPost, srv.URL+"/api/repos", alice, `{"name":"pages"}`); code != http.StatusCreated {
+		t.Fatalf("create repo: %d %s", code, body)
+	}
+	url := srv.URL + "/api/repos/pages/issues"
+	for i := 0; i < 5; i++ {
+		if code, body := apiDo(t, http.MethodPost, url, alice, `{"title":"t"}`); code != http.StatusCreated {
+			t.Fatalf("create: %d %s", code, body)
+		}
+	}
+
+	var seen []uint
+	after := ""
+	for pages := 0; pages < 10; pages++ {
+		target := url + "?limit=2"
+		if after != "" {
+			target += "&after=" + after
+		}
+		code, body := apiDo(t, http.MethodGet, target, "", "")
+		if code != http.StatusOK {
+			t.Fatalf("page: %d %s", code, body)
+		}
+		var page issuePage
+		if err := json.Unmarshal([]byte(body), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, is := range page.Issues {
+			seen = append(seen, is.Number)
+		}
+		if page.Next == nil {
+			break
+		}
+		after = strconv.FormatUint(uint64(*page.Next), 10)
+	}
+	if !reflect.DeepEqual(seen, []uint{5, 4, 3, 2, 1}) {
+		t.Fatalf("paged numbers %v, want [5 4 3 2 1]", seen)
+	}
+	if code, _ := apiDo(t, http.MethodGet, url+"?limit=0", "", ""); code != http.StatusBadRequest {
+		t.Fatalf("limit=0: %d, want 400", code)
+	}
+	if code, _ := apiDo(t, http.MethodGet, url+"?limit=101", "", ""); code != http.StatusBadRequest {
+		t.Fatalf("limit=101: %d, want 400", code)
+	}
+	if code, _ := apiDo(t, http.MethodGet, url+"?after=abc", "", ""); code != http.StatusBadRequest {
+		t.Fatalf("after=abc: %d, want 400", code)
+	}
 }
