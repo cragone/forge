@@ -50,8 +50,8 @@ in
       type = lib.types.str;
       default = "127.0.0.1:8080";
       description = ''
-        Listen address. Loopback by default: public access is expected through
-        a reverse proxy or the Cloudflare Tunnel, so no port is opened here.
+        Listen address. Loopback by default: public access goes through the
+        Super Matrix relay on this host, so no port is opened here.
       '';
     };
 
@@ -92,10 +92,28 @@ in
       default = null;
       example = "git.example.com";
       description = ''
-        Public hostname that users reach forge at, for example the hostname
-        routed through the Cloudflare Tunnel. Exported to the server as
-        FORGE_PUBLIC_HOSTNAME for links and clone URLs. Null leaves it unset.
-        The tunnel must route this hostname to `addr`; see the README.
+        Public hostname that users reach forge at. It is served through the
+        Super Matrix relay (see the README). Exported to the server as
+        FORGE_PUBLIC_HOSTNAME for links, clone URLs and login redirects. Null
+        leaves it unset. Required when authValidateURL is set.
+      '';
+    };
+
+    authValidateURL = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "https://auth.charlesragone.com/auth/validate";
+      example = "https://auth.example.com/auth/validate";
+      description = ''
+        charlesragone-auth endpoint that gates the web UI. forge sends the
+        browser's cr_session cookie here. 200 lets the request through. 401
+        redirects the browser to the login page on the same origin, with rd
+        set to the requested page. Any other answer, or no answer, returns 503.
+
+        Git (/git/...), the JSON API (/api/...) and /healthz are not gated.
+        They keep their own token auth.
+
+        Null disables the gate. Use null only for local testing, because the
+        web UI is then open to anyone who can reach forge.
       '';
     };
   };
@@ -107,6 +125,10 @@ in
           cfg.publicHostname == null
           || builtins.match "[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*" cfg.publicHostname != null;
         message = "services.forge.publicHostname must be a bare DNS hostname (lowercase letters, digits, hyphens, dots), without a scheme or port.";
+      }
+      {
+        assertion = cfg.authValidateURL == null || cfg.publicHostname != null;
+        message = "services.forge.publicHostname must be set when services.forge.authValidateURL is set, so login redirects name the public host.";
       }
     ];
 
@@ -151,6 +173,8 @@ in
         FORGE_DSN = "postgres://forge@/forge?host=/run/postgresql&sslmode=disable";
       } // lib.optionalAttrs (cfg.publicHostname != null) {
         FORGE_PUBLIC_HOSTNAME = cfg.publicHostname;
+      } // lib.optionalAttrs (cfg.authValidateURL != null) {
+        FORGE_AUTH_VALIDATE_URL = cfg.authValidateURL;
       };
 
       serviceConfig = {
