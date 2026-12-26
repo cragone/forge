@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/common.schema.json",
+  "title": "forge webhook shared definitions",
+  "$defs": {
+    "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "zeroSha": { "type": "string", "pattern": "^0{40}$" },
+    "repoName": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" },
+    "ref": { "type": "string", "pattern": "^refs/(heads|tags)/.+$", "maxLength": 255 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "repo": {
+      "type": "object",
+      "required": ["name", "private", "default_branch", "url"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/repoName" },
+        "private": { "type": "boolean" },
+        "default_branch": { "type": "string" },
+        "url": { "type": "string", "format": "uri" }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": { "name": { "type": "string" } }
+    },
+    "fileChange": {
+      "type": "object",
+      "required": ["status", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["added", "modified", "removed", "renamed", "copied", "type_changed"] },
+        "path": { "type": "string" },
+        "old_path": { "type": "string", "description": "Only for renamed and copied." }
+      }
+    },
+    "commit": {
+      "type": "object",
+      "required": ["sha", "author_name", "author_time", "subject"],
+      "additionalProperties": false,
+      "properties": {
+        "sha": { "$ref": "#/$defs/sha" },
+        "author_name": { "type": "string" },
+        "author_time": { "$ref": "#/$defs/timestamp" },
+        "subject": { "type": "string", "maxLength": 500 }
+      }
+    }
+  }
+}

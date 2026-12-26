@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/ref-change.schema.json",
+  "title": "branch.created, branch.deleted, tag.created, tag.deleted data",
+  "type": "object",
+  "required": ["ref", "name", "sha"],
+  "additionalProperties": false,
+  "properties": {
+    "ref": { "$ref": "common.schema.json#/$defs/ref" },
+    "name": { "type": "string", "description": "Short name without refs/heads/ or refs/tags/." },
+    "sha": { "$ref": "common.schema.json#/$defs/sha", "description": "Tip after creation, or tip before deletion." }
+  }
+}

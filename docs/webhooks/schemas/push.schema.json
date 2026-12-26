@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/push.schema.json",
+  "title": "push data: one accepted ref update",
+  "type": "object",
+  "required": ["ref", "before", "after", "created", "deleted", "forced", "commit_count", "commits", "commits_truncated", "files", "files_truncated", "directories", "compare_url"],
+  "additionalProperties": false,
+  "properties": {
+    "ref": { "$ref": "common.schema.json#/$defs/ref" },
+    "before": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "after": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "created": { "type": "boolean" },
+    "deleted": { "type": "boolean" },
+    "forced": { "type": "boolean", "description": "True when before is not an ancestor of after." },
+    "commit_count": { "type": "integer", "minimum": 0 },
+    "commits": { "type": "array", "maxItems": 50, "items": { "$ref": "common.schema.json#/$defs/commit" }, "description": "Newest first." },
+    "commits_truncated": { "type": "boolean" },
+    "files": { "type": "array", "maxItems": 1000, "items": { "$ref": "common.schema.json#/$defs/fileChange" }, "description": "Net change from before to after. For a new branch, from the merge base with the default branch." },
+    "files_truncated": { "type": "boolean" },
+    "directories": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "Every directory containing a changed file, with parents. Root is \".\". Complete even when files is truncated." },
+    "compare_url": { "type": "string", "format": "uri" }
+  }
+}

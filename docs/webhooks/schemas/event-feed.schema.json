@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/event-feed.schema.json",
+  "title": "GET /api/repos/:name/events response",
+  "type": "object",
+  "required": ["events", "next_after", "oldest_seq"],
+  "additionalProperties": false,
+  "properties": {
+    "events": { "type": "array", "items": { "$ref": "envelope.schema.json" } },
+    "next_after": { "type": "integer", "description": "Pass as ?after= to continue." },
+    "oldest_seq": { "type": "integer", "description": "Oldest seq still retained. If your cursor is older, you missed events: resync." }
+  }
+}

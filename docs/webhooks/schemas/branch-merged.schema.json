@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/branch-merged.schema.json",
+  "title": "branch.merged data",
+  "type": "object",
+  "required": ["branch", "branch_tip", "into", "into_before", "into_after", "merge_type", "files", "files_truncated", "directories"],
+  "additionalProperties": false,
+  "properties": {
+    "branch": { "type": "string" },
+    "branch_tip": { "$ref": "common.schema.json#/$defs/sha" },
+    "into": { "type": "string", "description": "Branch that received the merge." },
+    "into_before": { "$ref": "common.schema.json#/$defs/sha" },
+    "into_after": { "$ref": "common.schema.json#/$defs/sha" },
+    "merge_type": { "enum": ["fast_forward", "merge_commit"], "description": "Squash and rebase merges leave no ancestry and are not detected." },
+    "files": { "type": "array", "maxItems": 1000, "items": { "$ref": "common.schema.json#/$defs/fileChange" } },
+    "files_truncated": { "type": "boolean" },
+    "directories": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+  }
+}

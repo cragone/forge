@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/ping.schema.json",
+  "title": "ping data",
+  "type": "object",
+  "required": ["webhook_id"],
+  "additionalProperties": false,
+  "properties": { "webhook_id": { "type": "integer" } }
+}
