@@ -20,7 +20,8 @@ const (
 	maxLabelsPerIssue  = 20
 	maxAssignees       = 20
 	maxBodyBytes       = 64 << 10 // 64 KiB, for issue and comment bodies
-	maxIssuesListed    = 200
+	defaultIssuePage   = 30
+	maxIssuePage       = 100
 )
 
 // Issue is an issue in a repo. Number counts up per repo and is what URLs use.
@@ -293,14 +294,35 @@ func setAssignees(tx *gorm.DB, issueID uint, userIDs []uint) error {
 	return nil
 }
 
-// listIssues returns a repo's issues, newest first. ?state=open (default),
-// closed, or all.
+// listIssues returns a repo's issues, newest first, one page at a time.
+//
+// Query: state=open (default), closed or all; limit=1..100 (default 30);
+// after=<number> returns only issues with a smaller number, so pass the
+// "next" value from the previous page. The response is
+// {"issues": [...], "next": <number or null>}. next is null on the last page.
 func (s *server) listIssues(c *gin.Context) {
 	repo, ok := s.readableRepo(c)
 	if !ok {
 		return
 	}
-	q := s.db.Where("repo_id = ?", repo.ID).Order("number DESC").Limit(maxIssuesListed)
+	limit := defaultIssuePage
+	if raw := c.Query("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > maxIssuePage {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be 1 to 100"})
+			return
+		}
+		limit = n
+	}
+	q := s.db.Where("repo_id = ?", repo.ID).Order("number DESC").Limit(limit)
+	if raw := c.Query("after"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 63)
+		if err != nil || n == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "after must be an issue number"})
+			return
+		}
+		q = q.Where("number < ?", n)
+	}
 	switch state := c.DefaultQuery("state", "open"); state {
 	case "open", "closed":
 		q = q.Where("state = ?", state)
@@ -319,7 +341,11 @@ func (s *server) listIssues(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list issues"})
 		return
 	}
-	c.JSON(http.StatusOK, views)
+	var next any
+	if len(issues) == limit {
+		next = issues[len(issues)-1].Number
+	}
+	c.JSON(http.StatusOK, gin.H{"issues": views, "next": next})
 }
 
 // getIssue returns one issue.
