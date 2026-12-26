@@ -445,7 +445,15 @@ func (s *server) createPull(c *gin.Context) {
 		}
 		// A pull request gets no kanban card.
 		pr = PullRequest{IssueID: issue.ID, RepoID: repo.ID, HeadRef: in.Head, BaseRef: in.Base}
-		return tx.Create(&pr).Error
+		if err := tx.Create(&pr).Error; err != nil {
+			return err
+		}
+		ev, err := s.pullEvent(tx, s.repoPath(repo.Name), issue.ID, "pull_request.opened",
+			fmt.Sprintf("%s opened pull request #%d in %s", u.Name, issue.Number, repo.Name), nil)
+		if err != nil {
+			return err
+		}
+		return s.writeEvents(tx, repo, s.repoPath(repo.Name), u.Name, []pendingEvent{ev})
 	})
 	if errors.Is(err, errDuplicatePull) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -503,7 +511,16 @@ func (s *server) setPullOpen(c *gin.Context, open bool) {
 		updates = map[string]any{"state": "open", "closed_at": nil, "updated_at": now}
 		action = "pull.reopen"
 	}
-	if err := s.db.Model(&Issue{}).Where("id = ?", issue.ID).Updates(updates).Error; err != nil {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Issue{}).Where("id = ?", issue.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		if open {
+			return nil
+		}
+		return s.closedEvent(tx, repo, issue.ID, u.Name)
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update pull request"})
 		return
 	}
@@ -591,6 +608,10 @@ func (s *server) mergePull(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "base branch changed while merging, try again"})
 		return
 	}
+	// The base moved by git, not by a push, so its ref events are written here.
+	if err := s.recordRefUpdates(repo, dir, u.Name, []refUpdate{{Ref: "refs/heads/" + pr.BaseRef, Old: baseSHA, New: newSHA}}); err != nil {
+		slog.Error("could not record ref events for merge", "error", err)
+	}
 	now := time.Now()
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&PullRequest{}).Where("issue_id = ?", issue.ID).Updates(map[string]any{
@@ -603,9 +624,17 @@ func (s *server) mergePull(c *gin.Context) {
 		}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&Issue{}).Where("id = ?", issue.ID).Updates(map[string]any{
+		if err := tx.Model(&Issue{}).Where("id = ?", issue.ID).Updates(map[string]any{
 			"state": "closed", "closed_at": now, "updated_at": now,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		ev, err := s.pullEvent(tx, dir, issue.ID, "pull_request.merged",
+			fmt.Sprintf("%s merged pull request #%d in %s", u.Name, issue.Number, repo.Name), nil)
+		if err != nil {
+			return err
+		}
+		return s.writeEvents(tx, repo, dir, u.Name, []pendingEvent{ev})
 	})
 	if err != nil {
 		// The base already moved. The record is behind git, so say so in the log.

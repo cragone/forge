@@ -203,6 +203,8 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/commits/:sha", s.commitDetail)
 	api.GET("/repos/:name/branches", s.branches)
 	api.GET("/repos/:name/tags", s.tags)
+	api.GET("/repos/:name/events", s.eventFeed)
+	api.GET("/repos/:name/compare", s.compareRefs)
 	api.GET("/repos/:name/raw", s.raw)
 	api.GET("/repos/:name/readme", s.readme)
 	api.GET("/repos/:name/tree", s.tree)
@@ -242,7 +244,7 @@ func (s *server) routes() *gin.Engine {
 	api.DELETE("/users/:name/ssh-keys/:id", s.requireAuth(), s.removeSSHKey)
 
 	// Git over smart HTTP. Access is checked by gitAccess.
-	r.Any("/git/*path", s.gitAccess(), limitGitBody(), gin.WrapH(s.gitHTTP()))
+	r.Any("/git/*path", s.gitAccess(), limitGitBody(), s.gitServe())
 	return r
 }
 
@@ -272,6 +274,7 @@ func (s *server) gitAccess() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "repo not found"})
 			return
 		}
+		c.Set("git_repo", name)
 		var repo Repo
 		if err := s.db.Where("name = ?", name).First(&repo).Error; err != nil {
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "repo not found"})
@@ -304,6 +307,7 @@ func (s *server) gitAccess() gin.HandlerFunc {
 				return
 			}
 			actor = u.Name
+			c.Set("git_actor", actor)
 			// A push gets pushTimeout to send its pack and to get the answer.
 			// The deadlines end a stalled upload, so git stops reading.
 			rc := http.NewResponseController(c.Writer)
@@ -325,8 +329,16 @@ func isPush(r *http.Request) bool {
 		r.URL.Query().Get("service") == "git-receive-pack"
 }
 
-// gitHTTP serves the repos with git's own http-backend CGI program.
-func (s *server) gitHTTP() http.Handler {
+// gitServe runs git http-backend for the repo and pusher that gitAccess checked.
+func (s *server) gitServe() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		s.gitHTTP(c.GetString("git_repo"), c.GetString("git_actor")).ServeHTTP(c.Writer, c.Request)
+	}
+}
+
+// gitHTTP serves the repos with git's own http-backend CGI program. repo and
+// actor are set for pushes, so the post-receive hook can record events.
+func (s *server) gitHTTP(repo, actor string) http.Handler {
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		panic("git not found in PATH: " + err.Error())
@@ -335,19 +347,23 @@ func (s *server) gitHTTP() http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	hooks, err := hookDir(s.reposDir)
+	if err != nil {
+		panic(err)
+	}
+	env := gitConfigEnv([][2]string{
+		{"http.receivepack", "true"},
+		{"receive.maxInputSize", strconv.Itoa(maxGitBodyBytes)},
+		hookPair(hooks),
+	})
+	env = append(env, "GIT_PROJECT_ROOT="+absRepos, "GIT_HTTP_EXPORT_ALL=1")
+	env = append(env, receiveHookVars(repo, actor)...)
 	return &cgi.Handler{
-		Path: gitBin,
-		Args: []string{"http-backend"},
-		Root: "/git",
-		Env: []string{
-			"GIT_PROJECT_ROOT=" + absRepos,
-			"GIT_HTTP_EXPORT_ALL=1",
-			"GIT_CONFIG_COUNT=2",
-			"GIT_CONFIG_KEY_0=http.receivepack",
-			"GIT_CONFIG_VALUE_0=true",
-			"GIT_CONFIG_KEY_1=receive.maxInputSize",
-			"GIT_CONFIG_VALUE_1=" + strconv.Itoa(maxGitBodyBytes),
-		},
+		Path:       gitBin,
+		Args:       []string{"http-backend"},
+		Root:       "/git",
+		Env:        env,
+		InheritEnv: []string{"FORGE_DSN", "FORGE_PUBLIC_HOSTNAME", "PATH"},
 	}
 }
 
@@ -393,8 +409,13 @@ func (s *server) createRepo(c *gin.Context) {
 		if err := tx.Create(&repo).Error; err != nil {
 			return err
 		}
-		_, err := createBoard(tx, repo.ID)
-		return err
+		if _, err := createBoard(tx, repo.ID); err != nil {
+			return err
+		}
+		return s.writeEvents(tx, repo, s.repoPath(repo.Name), u.Name, []pendingEvent{{
+			Type: "repo.created", Text: u.Name + " created repo " + repo.Name,
+			Data: repoEventData{Description: repo.Description},
+		}})
 	})
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "repo already exists"})

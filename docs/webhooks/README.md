@@ -61,13 +61,16 @@ Every delivery, feed item and CLI output is this object. Schema:
 | `tag.created`, `tag.deleted` | a tag ref appears or goes | `ref-change.schema.json` |
 | `repo.created`, `repo.updated`, `repo.deleted` | repo lifecycle | `repo-event.schema.json` |
 | `member.added`, `member.removed` | membership changes | `member.schema.json` |
+| `pull_request.opened`, `.updated`, `.closed`, `.merged` | pull request lifecycle; `.updated` only when the head commit changes | `pull-request.schema.json` |
+| `issue.opened`, `issue.closed` | issue lifecycle (not pull requests) | `issue.schema.json` |
 
 A push that creates a branch emits `push` then `branch.created`, same `seq`
 order, in one transaction. Deleted refs emit `push` (with `deleted: true`)
 then `branch.deleted`.
 
-Reserved, not built: `pull_request.*`, `issue.*`, `status.*`. They arrive with
-their own issues and own their names.
+`repo.deleted` is not emitted yet: deleting a repo removes its event rows, so it
+needs a retained outbox first. Reopening a pull request or issue emits no event.
+`status.*` is reserved, not built.
 
 ### Changed files and directories
 
