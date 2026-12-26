@@ -49,7 +49,7 @@ func (s *server) refList(c *gin.Context, namespace string) {
 	if !ok {
 		return
 	}
-	out, err := gitIn(dir, "for-each-ref", "--format=%(refname:lstrip=2)%x1f%(objectname)%x1f%(*objectname)%x1f%(creatordate:unix)", namespace)
+	out, err := gitIn(dir, "for-each-ref", "--format=%(refname:lstrip=2)\t%(objectname)\t%(*objectname)\t%(creatordate:unix)", namespace)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list refs"})
 		return
@@ -63,7 +63,7 @@ func (s *server) refList(c *gin.Context, namespace string) {
 	}
 	list := []refEntry{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		f := strings.SplitN(line, "\x1f", 4)
+		f := strings.SplitN(line, "\t", 4)
 		if len(f) != 4 || f[0] == "" {
 			continue
 		}
