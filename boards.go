@@ -19,6 +19,8 @@ type BoardColumn struct {
 	BoardID  uint   `gorm:"not null"`
 	Name     string `gorm:"not null"`
 	Position int    `gorm:"not null"`
+	// IsDone marks the column whose cards are closed issues.
+	IsDone bool `gorm:"column:is_done;not null"`
 }
 
 // BoardCard places one issue on a column. ScheduledFor is an optional day; its
@@ -43,7 +45,8 @@ func createBoard(tx *gorm.DB, repoID uint) (Board, error) {
 		return Board{}, err
 	}
 	for i, name := range defaultColumns {
-		if err := tx.Create(&BoardColumn{BoardID: b.ID, Name: name, Position: i}).Error; err != nil {
+		col := BoardColumn{BoardID: b.ID, Name: name, Position: i, IsDone: name == doneColumn}
+		if err := tx.Create(&col).Error; err != nil {
 			return Board{}, err
 		}
 	}

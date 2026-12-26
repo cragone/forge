@@ -16,8 +16,8 @@ import (
 // maxColumnNameRunes bounds a column name.
 const maxColumnNameRunes = 50
 
-// doneColumn is the column whose cards are closed issues. Moving a card into it
-// closes the issue; moving a card out reopens it.
+// doneColumn is the name of the default done column. Only seeding uses it; the
+// done rule itself follows the is_done flag.
 const doneColumn = "Done"
 
 var weekRe = regexp.MustCompile(`^(\d{4})-W(\d{2})$`)
@@ -235,6 +235,7 @@ func (s *server) addColumn(c *gin.Context) {
 	var in struct {
 		Name     string `json:"name"`
 		Position *int   `json:"position"`
+		IsDone   bool   `json:"is_done"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil || !validText(in.Name, maxColumnNameRunes, false) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid column name"})
@@ -254,7 +255,12 @@ func (s *server) addColumn(c *gin.Context) {
 			}
 			at = *in.Position
 		}
-		col = BoardColumn{BoardID: b.ID, Name: in.Name, Position: len(ids)}
+		if in.IsDone {
+			if err := ensureNoDone(tx, b.ID, 0); err != nil {
+				return err
+			}
+		}
+		col = BoardColumn{BoardID: b.ID, Name: in.Name, Position: len(ids), IsDone: in.IsDone}
 		pos = at
 		if err := tx.Create(&col).Error; err != nil {
 			return err
@@ -264,6 +270,10 @@ func (s *server) addColumn(c *gin.Context) {
 	})
 	if errors.Is(err, errBadRequest) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid position"})
+		return
+	}
+	if errors.Is(err, errDoneTaken) {
+		c.JSON(http.StatusConflict, gin.H{"error": "the board already has a done column"})
 		return
 	}
 	if err != nil {
@@ -293,6 +303,7 @@ func (s *server) updateColumn(c *gin.Context) {
 	var in struct {
 		Name     *string `json:"name"`
 		Position *int    `json:"position"`
+		IsDone   *bool   `json:"is_done"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil || (in.Name != nil && !validText(*in.Name, maxColumnNameRunes, false)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid column"})
@@ -301,6 +312,19 @@ func (s *server) updateColumn(c *gin.Context) {
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if in.Name != nil {
 			if err := tx.Model(&BoardColumn{}).Where("id = ?", col.ID).Update("name", *in.Name).Error; err != nil {
+				return err
+			}
+		}
+		if in.IsDone != nil && *in.IsDone != col.IsDone {
+			if *in.IsDone {
+				if err := ensureNoDone(tx, b.ID, col.ID); err != nil {
+					return err
+				}
+			}
+			if err := tx.Model(&BoardColumn{}).Where("id = ?", col.ID).Update("is_done", *in.IsDone).Error; err != nil {
+				return err
+			}
+			if err := syncColumnDone(tx, col.ID, *in.IsDone); err != nil {
 				return err
 			}
 		}
@@ -319,6 +343,10 @@ func (s *server) updateColumn(c *gin.Context) {
 	})
 	if errors.Is(err, errBadRequest) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid position"})
+		return
+	}
+	if errors.Is(err, errDoneTaken) {
+		c.JSON(http.StatusConflict, gin.H{"error": "the board already has a done column"})
 		return
 	}
 	if err != nil {
@@ -423,9 +451,9 @@ func (s *server) deleteColumn(c *gin.Context) {
 			if err := setCardOrder(tx, moved, target.ID); err != nil {
 				return err
 			}
-			if col.Name == doneColumn && target.Name != doneColumn {
+			if col.IsDone != target.IsDone {
 				for _, cd := range cards {
-					if err := setIssueDone(tx, cd.IssueID, false); err != nil {
+					if err := setIssueDone(tx, cd.IssueID, target.IsDone); err != nil {
 						return err
 					}
 				}
@@ -538,8 +566,8 @@ func (s *server) updateCard(c *gin.Context) {
 				return err
 			}
 		}
-		if tgt.Name != src.Name && (tgt.Name == doneColumn || src.Name == doneColumn) {
-			if err := setIssueDone(tx, card.IssueID, tgt.Name == doneColumn); err != nil {
+		if tgt.IsDone != src.IsDone {
+			if err := setIssueDone(tx, card.IssueID, tgt.IsDone); err != nil {
 				return err
 			}
 		}
