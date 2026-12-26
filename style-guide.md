@@ -39,3 +39,8 @@ Rules that follow from this:
 ## Commits and PRs
 - One issue per PR. Use `Closes #N` only when the issue is fully done; otherwise `Part of #N`.
 - Each PR says how it was verified.
+
+## Frontend serving (absolute rule)
+- **Never run a dev server where anyone else can reach it.** Vite (`npm run dev`, `vite`, `vite preview` on a LAN or public address) and any other dev or preview server must not bind to a non-loopback address. Do not add `--host`, `server.host: true`, or `0.0.0.0` to any config.
+- Anything shared, deployed, or demoed is a production build (`npm run build`), embedded in the Go binary with `go:embed` and served by the Go server.
+- Local development stays on `localhost`. Never expose it through a tunnel, relay, or port forward.
