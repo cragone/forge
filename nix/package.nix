@@ -6,7 +6,7 @@ buildGoModule {
 
   src = lib.cleanSource ../.;
 
-  vendorHash = "sha256-wlkpW4+YosYVBynxE/zYSbNfk0J+hW74LqD7fm+uAL8=";
+  vendorHash = "sha256-dJ1c9c2o9fo+DiKZHiREtAPjHBl930FL8td4ByLqSRI=";
 
   # No cgo: the database driver is pure Go (pgx via gorm's postgres driver).
   env.CGO_ENABLED = "0";
