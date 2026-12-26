@@ -64,6 +64,7 @@ func (s *server) deleteRepo(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not delete repo"})
 		return
 	}
+	s.audit(AuditEvent{Event: "repo.delete", Actor: c.MustGet("user").(User).Name, Repo: repo.Name, Status: http.StatusNoContent, IP: clientAddr(c.Request)})
 	c.Status(http.StatusNoContent)
 }
 
