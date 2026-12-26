@@ -8,6 +8,7 @@
 //	                            # -rotate-token ID, -disable-user, -enable-user,
 //	                            # -make-admin, -remove-admin (see admin.go)
 //	forge -addr :8080           # run the server
+//	forge                       # no args: print the banner and usage
 //	forge board show <repo> [--week YYYY-Www|unscheduled] [--json]   # remote CLI, see client.go
 //	                            # (reads FORGE_URL and FORGE_TOKEN or the config file)
 //	forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]
@@ -51,7 +52,11 @@ import (
 var migrationFS embed.FS
 
 func main() {
-	if len(os.Args) > 1 && clientCommands[os.Args[1]] {
+	if len(os.Args) == 1 {
+		printBanner(os.Stdout)
+		return
+	}
+	if clientCommands[os.Args[1]] {
 		os.Exit(runClient(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && sshCommands[os.Args[1]] {

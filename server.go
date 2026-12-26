@@ -187,6 +187,8 @@ func (s *server) routes() *gin.Engine {
 	r := gin.New()
 	r.Use(requestLogger(), recoverPanic(), s.loginGate())
 	r.GET("/healthz", s.healthz)
+	r.GET("/favicon.svg", favicon)
+	r.GET("/favicon.ico", favicon)
 	r.NoRoute(s.serveUI())
 
 	api := r.Group("/api", limitAPIBody())

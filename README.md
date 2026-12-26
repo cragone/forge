@@ -96,3 +96,21 @@ The repo owner can always push. The owner can give other users push access:
 
 Members can push over git HTTP and cannot change membership. Anyone else who
 pushes gets `403`. Clone and fetch stay anonymous.
+
+## Identity and palette
+
+forge's mark is a hammer striking an anvil, drawn in ASCII for the CLI banner
+(`forge` with no arguments) and as an SVG favicon (`assets/favicon.svg`,
+embedded in the binary and served at `/favicon.svg` and `/favicon.ico`).
+
+The palette has three colors. Use these, and nothing else, for the mark and
+for any identity element in the UI:
+
+| name  | hex       | use                              |
+|-------|-----------|----------------------------------|
+| iron  | `#1c1c1e` | background, text on light        |
+| ash   | `#f2efe9` | hammer and light strokes         |
+| ember | `#e8602c` | anvil and sparks, the one accent |
+
+The CLI banner is monochrome text, so it needs no color. The mark stays
+readable at 16px: keep the shapes large and the contrast high.
