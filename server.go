@@ -65,24 +65,34 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// requireAuth accepts "Authorization: Bearer <token>" or Basic auth with the
-// token as the password (what git sends).
+// authenticate checks "Authorization: Bearer <token>" or Basic auth with the
+// token as the password (what git sends). On failure it writes the response
+// and reports false.
+func (s *server) authenticate(c *gin.Context) (User, bool) {
+	token := ""
+	if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		token = strings.TrimPrefix(h, "Bearer ")
+	} else if _, pass, ok := c.Request.BasicAuth(); ok {
+		token = pass
+	}
+	if token == "" {
+		c.Header("WWW-Authenticate", `Basic realm="forge"`)
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return User{}, false
+	}
+	var u User
+	if err := s.db.Where("token_hash = ?", hashToken(token)).First(&u).Error; err != nil {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		return User{}, false
+	}
+	return u, true
+}
+
+// requireAuth stores the authenticated user in the context for API handlers.
 func (s *server) requireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := ""
-		if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
-			token = strings.TrimPrefix(h, "Bearer ")
-		} else if _, pass, ok := c.Request.BasicAuth(); ok {
-			token = pass
-		}
-		if token == "" {
-			c.Header("WWW-Authenticate", `Basic realm="forge"`)
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
-			return
-		}
-		var u User
-		if err := s.db.Where("token_hash = ?", hashToken(token)).First(&u).Error; err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		u, ok := s.authenticate(c)
+		if !ok {
 			return
 		}
 		c.Set("user", u)
@@ -101,23 +111,53 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/tree", s.tree)
 	api.GET("/repos/:name/blob", s.blob)
 
-	// Git over smart HTTP. Reads are anonymous; receive-pack (push) needs a token.
-	gitHandler := s.gitHTTP()
-	r.Any("/git/*path", func(c *gin.Context) {
-		if isPush(c.Request) {
-			if !s.authed(c) {
-				return
-			}
-		}
-		gitHandler.ServeHTTP(c.Writer, c.Request)
-	})
+	// Git over smart HTTP. Access is checked by gitAccess.
+	r.Any("/git/*path", s.gitAccess(), gin.WrapH(s.gitHTTP()))
 	return r
 }
 
-// authed runs the auth check inline and reports whether the request may go on.
-func (s *server) authed(c *gin.Context) bool {
-	s.requireAuth()(c)
-	return !c.IsAborted()
+// repoFromGitPath extracts the repo name from a git HTTP path such as
+// "/demo.git/info/refs". It accepts only names that pass nameRe.
+func repoFromGitPath(p string) (string, bool) {
+	seg := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 2)[0]
+	if !strings.HasSuffix(seg, ".git") {
+		return "", false
+	}
+	name := strings.TrimSuffix(seg, ".git")
+	if !nameRe.MatchString(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// gitAccess gates every git HTTP request:
+//   - the repo must be registered in the database, so directories created by
+//     hand under the repos path are never served (issue #4);
+//   - pushes need a valid token, and the caller must own the repo (issue #3).
+func (s *server) gitAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		name, ok := repoFromGitPath(c.Param("path"))
+		if !ok {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "repo not found"})
+			return
+		}
+		var repo Repo
+		if err := s.db.Where("name = ?", name).First(&repo).Error; err != nil {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "repo not found"})
+			return
+		}
+		if isPush(c.Request) {
+			u, ok := s.authenticate(c)
+			if !ok {
+				return
+			}
+			if u.ID != repo.OwnerID {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "only the repo owner can push"})
+				return
+			}
+		}
+		c.Next()
+	}
 }
 
 func isPush(r *http.Request) bool {
