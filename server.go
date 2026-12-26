@@ -186,6 +186,7 @@ func (s *server) routes() *gin.Engine {
 	r := gin.New()
 	r.Use(requestLogger(), recoverPanic(), s.loginGate())
 	r.GET("/healthz", s.healthz)
+	r.NoRoute(s.serveUI())
 
 	api := r.Group("/api", limitAPIBody())
 	api.GET("/repos", s.listRepos)
