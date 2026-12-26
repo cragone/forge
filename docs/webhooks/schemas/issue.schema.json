@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/issue.schema.json",
+  "title": "issue.opened, issue.closed data",
+  "type": "object",
+  "required": ["number", "title", "body", "state", "author", "labels", "assignees", "closed_at"],
+  "additionalProperties": false,
+  "properties": {
+    "number": { "type": "integer", "minimum": 1 },
+    "title": { "type": "string" },
+    "body": { "type": "string" },
+    "state": { "enum": ["open", "closed"] },
+    "author": { "type": "string" },
+    "labels": { "type": "array", "items": { "type": "string" } },
+    "assignees": { "type": "array", "items": { "type": "string" } },
+    "closed_at": { "anyOf": [{ "$ref": "common.schema.json#/$defs/timestamp" }, { "type": "null" }] }
+  }
+}

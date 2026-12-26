@@ -12,7 +12,9 @@
       "enum": [
         "ping", "push", "branch.created", "branch.deleted", "branch.merged",
         "tag.created", "tag.deleted", "repo.created", "repo.updated",
-        "repo.deleted", "member.added", "member.removed"
+        "repo.deleted", "member.added", "member.removed",
+        "pull_request.opened", "pull_request.updated", "pull_request.closed", "pull_request.merged",
+        "issue.opened", "issue.closed"
       ]
     },
     "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
@@ -28,6 +30,11 @@
     { "if": { "properties": { "type": { "enum": ["branch.created", "branch.deleted", "tag.created", "tag.deleted"] } } }, "then": { "properties": { "data": { "$ref": "ref-change.schema.json" } } } },
     { "if": { "properties": { "type": { "const": "branch.merged" } } }, "then": { "properties": { "data": { "$ref": "branch-merged.schema.json" } } } },
     { "if": { "properties": { "type": { "enum": ["repo.created", "repo.updated", "repo.deleted"] } } }, "then": { "properties": { "data": { "$ref": "repo-event.schema.json" } } } },
-    { "if": { "properties": { "type": { "enum": ["member.added", "member.removed"] } } }, "then": { "properties": { "data": { "$ref": "member.schema.json" } } } }
+    { "if": { "properties": { "type": { "enum": ["member.added", "member.removed"] } } }, "then": { "properties": { "data": { "$ref": "member.schema.json" } } } },
+    { "if": { "properties": { "type": { "const": "pull_request.opened" } } }, "then": { "properties": { "data": { "$ref": "pull-request.schema.json" } } } },
+    { "if": { "properties": { "type": { "const": "pull_request.updated" } } }, "then": { "properties": { "data": { "$ref": "pull-request.schema.json" } } } },
+    { "if": { "properties": { "type": { "const": "pull_request.closed" } } }, "then": { "properties": { "data": { "$ref": "pull-request.schema.json" } } } },
+    { "if": { "properties": { "type": { "const": "pull_request.merged" } } }, "then": { "properties": { "data": { "$ref": "pull-request.schema.json" } } } },
+    { "if": { "properties": { "type": { "enum": ["issue.opened", "issue.closed"] } } }, "then": { "properties": { "data": { "$ref": "issue.schema.json" } } } }
   ]
 }

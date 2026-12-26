@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -99,8 +100,19 @@ func (s *server) addMember(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "the owner already has push access"})
 		return
 	}
+	actor := c.MustGet("user").(User).Name
 	m := RepoMember{RepoID: repo.ID, UserID: target.ID, CreatedAt: time.Now()}
-	if err := s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&m).Error; err != nil {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&m)
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error // already a member: no event
+		}
+		return s.writeEvents(tx, repo, s.repoPath(repo.Name), actor, []pendingEvent{{
+			Type: "member.added", Text: actor + " added " + target.Name + " to " + repo.Name,
+			Data: memberEventData{User: target.Name},
+		}})
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not add member"})
 		return
 	}
@@ -118,12 +130,27 @@ func (s *server) removeMember(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "member not found"})
 		return
 	}
-	res := s.db.Where("repo_id = ? AND user_id = ?", repo.ID, target.ID).Delete(&RepoMember{})
-	if res.Error != nil {
+	actor := c.MustGet("user").(User).Name
+	var removed int64
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("repo_id = ? AND user_id = ?", repo.ID, target.ID).Delete(&RepoMember{})
+		if res.Error != nil {
+			return res.Error
+		}
+		removed = res.RowsAffected
+		if removed == 0 {
+			return nil
+		}
+		return s.writeEvents(tx, repo, s.repoPath(repo.Name), actor, []pendingEvent{{
+			Type: "member.removed", Text: actor + " removed " + target.Name + " from " + repo.Name,
+			Data: memberEventData{User: target.Name},
+		}})
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not remove member"})
 		return
 	}
-	if res.RowsAffected == 0 {
+	if removed == 0 {
 		c.JSON(http.StatusNotFound, gin.H{"error": "member not found"})
 		return
 	}

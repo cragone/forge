@@ -182,11 +182,26 @@ func sshGitShell(db *gorm.DB, reposDir string, keyID uint, orig, ip string, stdi
 	if err != nil {
 		return fail("git not found")
 	}
+	if write {
+		// The post-receive hook records the events of this push. Without it the
+		// push would go unrecorded, so refuse the push if it cannot be installed.
+		if err := installHooks(reposDir); err != nil {
+			return fail("push hook unavailable")
+		}
+	}
 	// git's own subcommand names are upload-pack and receive-pack. The path
 	// is passed as an argument, never through a shell.
 	sub := strings.TrimPrefix(verb, "git-")
 	cmd := exec.Command(gitBin, sub, filepath.Join(reposDir, name+".git"))
 	cmd.Stdin = stdin
+	if write {
+		hooks, err := hookDir(reposDir)
+		if err != nil {
+			return fail("push hook unavailable")
+		}
+		cmd.Env = append(os.Environ(), gitConfigEnv([][2]string{hookPair(hooks)})...)
+		cmd.Env = append(cmd.Env, receiveHookVars(name, user.Name)...)
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	runErr := cmd.Run()

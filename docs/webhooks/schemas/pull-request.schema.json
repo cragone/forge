@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/pull-request.schema.json",
+  "title": "pull_request.opened, pull_request.updated, pull_request.closed, pull_request.merged data",
+  "type": "object",
+  "required": ["number", "title", "body", "state", "author", "head", "base", "head_sha", "base_sha", "updated_at"],
+  "additionalProperties": false,
+  "properties": {
+    "number": { "type": "integer", "minimum": 1, "description": "Shared number space with issues in the repo." },
+    "title": { "type": "string" },
+    "body": { "type": "string" },
+    "state": { "enum": ["open", "closed", "merged"] },
+    "author": { "type": "string" },
+    "head": { "type": "string", "description": "Head branch name, without refs/heads/." },
+    "base": { "type": "string", "description": "Base branch name, without refs/heads/." },
+    "head_sha": { "type": "string", "description": "Current head tip. For a merged pull request, the tip that was merged." },
+    "base_sha": { "type": "string", "description": "Current base tip. For a merged pull request, the base tip it was merged onto. Empty when the branch is gone." },
+    "previous_head_sha": { "type": "string", "description": "pull_request.updated only: the head tip before the push." },
+    "merge_strategy": { "enum": ["merge", "squash", "ff-only"] },
+    "merge_commit": { "type": "string", "description": "Merged pull requests only." },
+    "merged_by": { "type": "string", "description": "Merged pull requests only." },
+    "updated_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+  }
+}

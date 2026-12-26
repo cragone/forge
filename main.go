@@ -14,6 +14,7 @@
 //	forge ssh-key add <user> <key-file|-> [--json] | list <user> [--json] | remove <user> <id> [--json]
 //	forge ssh-authorized-keys / forge ssh-git-shell: run by sshd, see ssh_git.go
 //	forge repo list|create|update|delete ...   # remote CLI, see client_repo.go
+//	forge hook post-receive                     run by git after a push (see hooks.go), not by users
 //	forge identity link <identity> <user> | unlink <identity> | list [--json]
 //	                                           # admin, server only, see identity.go
 //
@@ -69,6 +70,9 @@ func main() {
 	if len(os.Args) > 1 && identityCommands[os.Args[1]] {
 		os.Exit(runIdentityCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
+	if os.Args[1] == "hook" {
+		os.Exit(runHook(os.Args[2:], os.Stdin, os.Stderr))
+	}
 	addr := flag.String("addr", ":8080", "listen address")
 	dataDir := flag.String("data", "./data/repos", "directory for bare git repositories")
 	createUser := flag.String("create-user", "", "create a user with this name, print a token, then exit")
@@ -95,6 +99,9 @@ func main() {
 
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		fatal("create data directory", err)
+	}
+	if err := installHooks(*dataDir); err != nil {
+		fatal("install git hooks", err)
 	}
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
@@ -123,6 +130,7 @@ func main() {
 
 	s := &server{db: db, reposDir: *dataDir, publicHostname: os.Getenv("FORGE_PUBLIC_HOSTNAME")}
 	go s.auditRetentionLoop()
+	go s.eventRetentionLoop()
 	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
 		cookies := strings.Fields(strings.ReplaceAll(os.Getenv("FORGE_AUTH_COOKIES"), ",", " "))
 		authn, err := newForwardAuthIdentity(raw, os.Getenv("FORGE_AUTH_LOGIN_URL"), cookies, os.Getenv("FORGE_AUTH_IDENTITY_HEADER"))

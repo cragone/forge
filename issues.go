@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -419,7 +420,14 @@ func (s *server) createIssue(c *gin.Context) {
 		if err := setAssignees(tx, issue.ID, assigneeIDs); err != nil {
 			return err
 		}
-		return placeNewCard(tx, repo.ID, issue.ID)
+		if err := placeNewCard(tx, repo.ID, issue.ID); err != nil {
+			return err
+		}
+		ev, err := s.issueEvent(tx, issue, "issue.opened", fmt.Sprintf("%s opened issue #%d in %s", u.Name, issue.Number, repo.Name))
+		if err != nil {
+			return err
+		}
+		return s.writeEvents(tx, repo, s.repoPath(repo.Name), u.Name, []pendingEvent{ev})
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create issue"})
@@ -549,9 +557,14 @@ func (s *server) updateIssue(c *gin.Context) {
 			}
 		}
 		if in.Assignees != nil {
-			return setAssignees(tx, issue.ID, assigneeIDs)
+			if err := setAssignees(tx, issue.ID, assigneeIDs); err != nil {
+				return err
+			}
 		}
-		return nil
+		if in.State == nil || *in.State != "closed" || issue.State == "closed" {
+			return nil
+		}
+		return s.closedEvent(tx, repo, issue.ID, u.Name)
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update issue"})

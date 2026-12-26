@@ -86,6 +86,14 @@ func (s *server) updateRepo(c *gin.Context) {
 		return
 	}
 	updates := map[string]any{}
+	actor := c.MustGet("user").(User).Name
+	var changes []string
+	if in.Description != nil && *in.Description != repo.Description {
+		changes = append(changes, "description")
+	}
+	if in.Private != nil && *in.Private != repo.Private {
+		changes = append(changes, "private")
+	}
 	newName := repo.Name
 	if in.Name != nil {
 		if !nameRe.MatchString(*in.Name) {
@@ -136,7 +144,21 @@ func (s *server) updateRepo(c *gin.Context) {
 			}
 			moved = true
 		}
-		return nil
+		if len(changes) == 0 {
+			return nil
+		}
+		after := repo
+		after.Name = newName
+		if in.Description != nil {
+			after.Description = *in.Description
+		}
+		if in.Private != nil {
+			after.Private = *in.Private
+		}
+		return s.writeEvents(tx, after, s.repoPath(newName), actor, []pendingEvent{{
+			Type: "repo.updated", Text: actor + " updated repo " + newName,
+			Data: repoEventData{Description: after.Description, Changes: changes},
+		}})
 	})
 	if err != nil {
 		if moved {
