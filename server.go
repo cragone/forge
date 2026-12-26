@@ -224,6 +224,18 @@ func (s *server) routes() *gin.Engine {
 	api.POST("/repos/:name/issues/:number/comments", s.requireAuth(), s.createComment)
 	api.PATCH("/repos/:name/issues/:number/comments/:id", s.requireAuth(), s.updateComment)
 	api.DELETE("/repos/:name/issues/:number/comments/:id", s.requireAuth(), s.deleteComment)
+	api.GET("/repos/:name/pulls", s.listPulls)
+	api.POST("/repos/:name/pulls", s.requireAuth(), s.createPull)
+	api.GET("/repos/:name/pulls/:number", s.getPull)
+	api.POST("/repos/:name/pulls/:number/close", s.requireAuth(), s.closePull)
+	api.POST("/repos/:name/pulls/:number/reopen", s.requireAuth(), s.reopenPull)
+	api.POST("/repos/:name/pulls/:number/merge", s.requireAuth(), s.mergePull)
+	api.GET("/repos/:name/pulls/:number/diff", s.pullDiff)
+	// A pull request's comments are its issue's comments.
+	api.GET("/repos/:name/pulls/:number/comments", s.listComments)
+	api.POST("/repos/:name/pulls/:number/comments", s.requireAuth(), s.createComment)
+	api.PATCH("/repos/:name/pulls/:number/comments/:id", s.requireAuth(), s.updateComment)
+	api.DELETE("/repos/:name/pulls/:number/comments/:id", s.requireAuth(), s.deleteComment)
 
 	api.GET("/users/:name/ssh-keys", s.requireAuth(), s.listSSHKeys)
 	api.POST("/users/:name/ssh-keys", s.requireAuth(), s.addSSHKey)

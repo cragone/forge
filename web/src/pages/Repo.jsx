@@ -5,9 +5,11 @@ import Board from "./Board.jsx";
 import Link from "../ui/Link.jsx";
 import Loading from "../ui/Loading.jsx";
 import Table from "../ui/Table.jsx";
+import { PullList, PullView } from "./Pulls.jsx";
 
 // Repo shows one repository: its tree or file at a path, or its commit log.
-// view is "tree", "blob" or "commits". path is the file or folder path.
+// view is "tree", "blob", "commits", "board", "pulls" or "pull". path is the
+// file or folder path, or the pull request number for view "pull".
 export default function Repo({ name, view, path }) {
   return (
     <section>
@@ -18,11 +20,14 @@ export default function Repo({ name, view, path }) {
         <Link className="tab" to={`/r/${encodeURIComponent(name)}`}>Files</Link>
         <Link className="tab" to={`/r/${encodeURIComponent(name)}/commits`}>Commits</Link>
         <Link className="tab" to={`/r/${encodeURIComponent(name)}/board`}>Board</Link>
+        <Link className="tab" to={`/r/${encodeURIComponent(name)}/pulls`}>Pull requests</Link>
       </nav>
       {view === "commits" && <CommitLog name={name} />}
       {view === "tree" && <Tree name={name} path={path} />}
       {view === "blob" && <Blob name={name} path={path} />}
       {view === "board" && <Board name={name} />}
+      {view === "pulls" && <PullList name={name} />}
+      {view === "pull" && <PullView name={name} number={path} />}
     </section>
   );
 }
