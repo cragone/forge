@@ -12,11 +12,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Browser sessions. A browser signs in with a forge token; the server stores
-// a session row and sets an HttpOnly cookie. The session never replaces the
-// token for the API or git: requireAuth still accepts only tokens.
+// Browser sessions. A browser signs in once, at the login gate (auth.go). The
+// gate names the login-gate identity, and the server maps it to the
+// forge user an admin linked to it (identity.go). Then it stores a session row
+// and sets an HttpOnly cookie. No token is typed in the browser. The session
+// never replaces the token for the API or git: requireAuth still accepts only
+// tokens.
 //
-// The login gate (auth.go) runs before all of this and is not changed here.
 // The session cookie is not a gate credential.
 
 const (
@@ -98,7 +100,10 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 	})
 }
 
-// createSession signs a browser in with a forge token. Body: {"token": "..."}.
+// createSession signs a browser in as the forge user linked to the identity the
+// login gate just validated. The request carries no credential: the gate
+// already checked the login, and the body is ignored. An identity with no link
+// gets 403.
 func (s *server) createSession(c *gin.Context) {
 	if !s.sameOrigin(c.Request) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "cross-site sign-in refused"})
@@ -109,21 +114,15 @@ func (s *server) createSession(c *gin.Context) {
 		return
 	}
 	ip := clientAddr(c.Request)
-	if s.tokenFails.locked(ip) {
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try later"})
+	identity := c.GetString(gateIdentityKey)
+	if identity == "" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "no login identity for this request. Sign in through the login page."})
 		return
 	}
-	var in struct {
-		Token string `json:"token"`
-	}
-	if err := c.ShouldBindJSON(&in); err != nil || in.Token == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "token is required"})
-		return
-	}
-	u, ok := s.userForToken(in.Token)
+	u, ok := s.userForIdentity(identity)
 	if !ok {
-		s.tokenFails.fail(ip)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		s.audit(AuditEvent{Event: "session.refused", Actor: "", Status: http.StatusForbidden, IP: ip})
+		c.JSON(http.StatusForbidden, gin.H{"error": "this login is not linked to a forge user. Ask an admin to link it."})
 		return
 	}
 	buf := make([]byte, 32)

@@ -209,6 +209,13 @@ in
       example = "https://auth.example.com/";
       description = "Login page for browsers. Null uses the root of authValidateURL's origin.";
     };
+
+    authIdentityHeader = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "X-Auth-User-Id";
+      description = "Response header of authValidateURL that carries the provider's stable user id. Browser sign-in needs it, and the id must then be linked with `forge identity link`. Null reads no identity, so browsers cannot open a session.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -305,6 +312,8 @@ in
         FORGE_AUTH_COOKIES = lib.concatStringsSep " " cfg.authCookies;
       } // lib.optionalAttrs (cfg.authLoginURL != null) {
         FORGE_AUTH_LOGIN_URL = cfg.authLoginURL;
+      } // lib.optionalAttrs (cfg.authIdentityHeader != null) {
+        FORGE_AUTH_IDENTITY_HEADER = cfg.authIdentityHeader;
       };
 
       serviceConfig = {

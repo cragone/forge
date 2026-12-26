@@ -14,6 +14,8 @@
 //	forge ssh-key add <user> <key-file|-> [--json] | list <user> [--json] | remove <user> <id> [--json]
 //	forge ssh-authorized-keys / forge ssh-git-shell: run by sshd, see ssh_git.go
 //	forge repo list|create|update|delete ...   # remote CLI, see client_repo.go
+//	forge identity link <identity> <user> | unlink <identity> | list [--json]
+//	                                           # admin, server only, see identity.go
 //
 // Configuration:
 //
@@ -24,6 +26,8 @@
 //	                         needs a valid login or forge token. Unset disables the gate.
 //	FORGE_AUTH_COOKIES       session cookie name(s) sent to the validate URL (required with it)
 //	FORGE_AUTH_LOGIN_URL     login page for browsers (default: root of the validate URL's origin)
+//	FORGE_AUTH_IDENTITY_HEADER  validate response header with the stable user id. Browser sign-in
+//	                         needs it, then the id must be linked (forge identity link)
 //	-data                    directory holding the bare git repositories (default ./data/repos)
 //
 // With the login gate on, everything but /healthz needs either a login session
@@ -61,6 +65,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && sshCommands[os.Args[1]] {
 		os.Exit(runSSHHelper(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && identityCommands[os.Args[1]] {
+		os.Exit(runIdentityCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	addr := flag.String("addr", ":8080", "listen address")
 	dataDir := flag.String("data", "./data/repos", "directory for bare git repositories")
@@ -118,7 +125,7 @@ func main() {
 	go s.auditRetentionLoop()
 	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
 		cookies := strings.Fields(strings.ReplaceAll(os.Getenv("FORGE_AUTH_COOKIES"), ",", " "))
-		authn, err := newForwardAuth(raw, os.Getenv("FORGE_AUTH_LOGIN_URL"), cookies)
+		authn, err := newForwardAuthIdentity(raw, os.Getenv("FORGE_AUTH_LOGIN_URL"), cookies, os.Getenv("FORGE_AUTH_IDENTITY_HEADER"))
 		if err != nil {
 			fatal("auth config", err)
 		}

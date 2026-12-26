@@ -83,8 +83,27 @@ Only `/healthz` is outside the gate. Anonymous clone and anonymous API reads
 are therefore off while the gate is on. Set `authValidateURL = null;` only for
 local testing. The gate requires `publicHostname`.
 
+### Browser sign-in through the gate
+
+A browser signs in once, at the login gate. No token is typed. The gate's
+validate response must name the provider's stable user id in a response header,
+set with `authIdentityHeader` (`FORGE_AUTH_IDENTITY_HEADER`). forge then needs
+an admin to link that id to a forge user, once:
+
+```
+forge identity link <identity> <user> [--json]
+forge identity unlink <identity> [--json]
+forge identity list [--json]
+```
+
+These run on the server with `FORGE_DSN` set, like the other admin commands.
+An identity with no link gets `403` in the browser. Tokens still work for the
+CLI, git and the API.
+
 To use another provider in Go instead, implement the `Authenticator`
-interface in `auth.go` and set `server.authn`.
+interface in `auth.go` and set `server.authn`. An allowed `Verdict` carries
+`Identity`, the provider's opaque id for the login. Any provider that fills it
+in can be linked with `forge identity link`. Session code never looks inside it.
 
 ## Collaborators
 
