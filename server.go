@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cgi"
 	"os/exec"
@@ -64,6 +65,11 @@ type server struct {
 
 	// Failed token attempts per client address (security.go). Zero value is ready.
 	tokenFails attemptLimiter
+
+	// webhookBox seals webhook secrets (webhook_secret.go). Nil means webhooks cannot be created.
+	webhookBox *secretBox
+	// webhookNets are networks a hook may reach even when they are private (webhook_config.go).
+	webhookNets []*net.IPNet
 }
 
 var (
@@ -205,6 +211,12 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/tags", s.tags)
 	api.GET("/repos/:name/events", s.eventFeed)
 	api.GET("/repos/:name/compare", s.compareRefs)
+	api.GET("/repos/:name/webhooks", s.requireAuth(), s.listWebhooks)
+	api.POST("/repos/:name/webhooks", s.requireAuth(), s.createWebhook)
+	api.GET("/repos/:name/webhooks/:id", s.requireAuth(), s.showWebhook)
+	api.PATCH("/repos/:name/webhooks/:id", s.requireAuth(), s.updateWebhook)
+	api.DELETE("/repos/:name/webhooks/:id", s.requireAuth(), s.deleteWebhook)
+	api.POST("/repos/:name/webhooks/:id/rotate-secret", s.requireAuth(), s.rotateWebhookSecret)
 	api.GET("/repos/:name/raw", s.raw)
 	api.GET("/repos/:name/readme", s.readme)
 	api.GET("/repos/:name/tree", s.tree)
