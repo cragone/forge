@@ -42,3 +42,28 @@ export function repoPath(name, rest, query) {
   const params = new URLSearchParams(query);
   return `${base}?${params.toString()}`;
 }
+
+// sendJSON sends a JSON body with the given method. csrf, when set, goes in the
+// X-CSRF-Token header that session-cookie requests need. The answer is decoded
+// as JSON when there is one.
+export async function sendJSON(method, path, body, csrf) {
+  const headers = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (csrf) headers["X-CSRF-Token"] = csrf;
+  const res = await fetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, (data && data.error) || `request failed (${res.status})`);
+  }
+  return data;
+}
