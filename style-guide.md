@@ -44,3 +44,9 @@ Rules that follow from this:
 - **Never run a dev server where anyone else can reach it.** Vite (`npm run dev`, `vite`, `vite preview` on a LAN or public address) and any other dev or preview server must not bind to a non-loopback address. Do not add `--host`, `server.host: true`, or `0.0.0.0` to any config.
 - Anything shared, deployed, or demoed is a production build (`npm run build`), embedded in the Go binary with `go:embed` and served by the Go server.
 - Local development stays on `localhost`. Never expose it through a tunnel, relay, or port forward.
+
+## CLI parity (absolute rule)
+- **Every function in the UI must also be doable through forge's own CLI.** No UI-only features. If a button, form, or page does something, a `forge` subcommand does the same thing, and the API does too.
+- The CLI is the primary tool for automated agents, so it must be scriptable: stable subcommands, `--json` output on every read, non-zero exit codes on failure, and no interactive prompts unless `--interactive` is passed.
+- When a PR adds or changes UI behavior, it must add or change the matching CLI command in the same PR. A UI change without its CLI counterpart does not pass review.
+- Tokens are passed through an environment variable or a config file, never as a command-line argument visible in `ps`.
