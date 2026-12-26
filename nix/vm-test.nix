@@ -8,7 +8,12 @@
   nodes.server = { config, pkgs, ... }: {
     imports = [ module ];
 
-    services.forge.enable = true;
+    services.forge = {
+      enable = true;
+      # The VM has no route to charlesragone-auth. The gate is exercised only
+      # on requests without a cookie, which redirect without a network call.
+      publicHostname = "forge.example.test";
+    };
 
     environment.systemPackages = [
       config.services.forge.package
@@ -60,5 +65,12 @@
         server.succeed(
             "curl -sf 'http://127.0.0.1:8080/api/repos/demo/blob?path=hello.txt' | grep -q hi"
         )
+
+    with subtest("web UI redirects to the login without a session cookie"):
+        server.succeed(
+            "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8080/repos/demo "
+            "| grep -q '^302 https://auth.charlesragone.com/?rd=https%3A%2F%2Fforge.example.test%2Frepos%2Fdemo$'"
+        )
+        server.succeed("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz | grep -q '^200$'")
   '';
 }

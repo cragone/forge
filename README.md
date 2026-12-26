@@ -40,10 +40,13 @@ curl -s http://127.0.0.1:8080/healthz
 Adjust the paths and the listen address if you changed `dataDir`, `directory`,
 or `addr`. Restore a set as a unit: the database dump and the repos tarball
 come from the same run.
-## Public hostname and Cloudflare Tunnel
+## Public hostname and the Super Matrix edge
 
 forge listens on loopback (`services.forge.addr`, default `127.0.0.1:8080`)
-and opens no port. Set the public hostname so forge knows the name users see:
+and opens no port. Super Matrix is the only public edge. A Super Matrix relay
+on the same host dials out to Super Matrix, and a route in
+`supermatrix/supermatrix.yaml` sends the public hostname to the relay. Set the
+hostname so forge knows the name users see:
 
 ```nix
 services.forge = {
@@ -53,21 +56,23 @@ services.forge = {
 ```
 
 The value is exported as `FORGE_PUBLIC_HOSTNAME`. It must be a bare hostname,
-with no scheme, port, or path.
+with no scheme, port, or path. It is used for clone URLs and login redirects.
 
-To route that hostname through a Cloudflare Tunnel, add an ingress rule to the
-tunnel's configuration (cloudflared `config.yml`, or the ingress settings in
-the Zero Trust dashboard). The rule points the hostname at the loopback
-address, and the catch-all rule must come last:
+## Web login gate
 
-```yaml
-ingress:
-  - hostname: git.example.com
-    service: http://127.0.0.1:8080
-  - service: http_status:404
-```
+The web UI is gated by charlesragone-auth, the single-user login. forge sends
+the browser's `cr_session` cookie to `services.forge.authValidateURL`
+(default `https://auth.charlesragone.com/auth/validate`):
 
-The tunnel terminates TLS, so forge serves plain HTTP behind it.
+- `200`: the request continues.
+- `401`, or no cookie: the browser is redirected to the login page on the same
+  origin, `…/?rd=<the requested URL on publicHostname>`.
+- Any other answer, or no answer: `503`. The gate fails closed.
+
+`/healthz`, `/api/...` and `/git/...` are not gated. They keep their own
+auth (a forge token for writes). Set `authValidateURL = null;` only for local
+testing, because the web UI is then open to anyone who can reach forge.
+The gate requires `publicHostname`.
 ## Collaborators
 
 The repo owner can always push. The owner can give other users push access:

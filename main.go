@@ -7,12 +7,16 @@
 //
 // Configuration:
 //
-//	FORGE_DSN   Postgres connection string, e.g.
-//	            postgres://forge:secret@localhost:5432/forge?sslmode=disable
-//	-data       directory holding the bare git repositories (default ./data/repos)
+//	FORGE_DSN                Postgres connection string, e.g.
+//	                         postgres://forge:secret@localhost:5432/forge?sslmode=disable
+//	FORGE_PUBLIC_HOSTNAME    public hostname users reach forge at (bare hostname)
+//	FORGE_AUTH_VALIDATE_URL  charlesragone-auth validate endpoint. Set, it gates the
+//	                         web UI behind the login. Unset disables the gate.
+//	-data                    directory holding the bare git repositories (default ./data/repos)
 //
 // Git clone/fetch is anonymous; push and repo creation need a token (Bearer
-// for the API, or the password for git over HTTP).
+// for the API, or the password for git over HTTP). The login gate does not
+// cover /healthz, /api/ or /git/.
 //
 // Logs are JSON lines on stderr (log/slog). GET /healthz reports database
 // reachability for load balancers and monitoring.
@@ -68,7 +72,16 @@ func main() {
 		return
 	}
 
-	s := &server{db: db, reposDir: *dataDir}
+	s := &server{db: db, reposDir: *dataDir, publicHostname: os.Getenv("FORGE_PUBLIC_HOSTNAME")}
+	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
+		validate, err := parseValidateURL(raw)
+		if err != nil {
+			fatal("FORGE_AUTH_VALIDATE_URL", err)
+		}
+		s.authValidate = validate
+		s.loginPage = loginURL(validate)
+		slog.Info("web login gate enabled", "validate", validate.String())
+	}
 	gin.SetMode(gin.ReleaseMode)
 	r := s.routes()
 	slog.Info("forge listening", "addr", *addr, "repos", *dataDir)

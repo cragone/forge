@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/cgi"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,11 @@ type Repo struct {
 type server struct {
 	db       *gorm.DB
 	reposDir string
+
+	// Web login gate (auth.go). A nil authValidate disables it.
+	authValidate   *url.URL // charlesragone-auth /auth/validate
+	loginPage      string   // charlesragone-auth login page, derived from authValidate
+	publicHostname string   // public hostname used for the rd= return URL
 }
 
 var (
@@ -104,7 +110,7 @@ func (s *server) requireAuth() gin.HandlerFunc {
 
 func (s *server) routes() *gin.Engine {
 	r := gin.New()
-	r.Use(requestLogger(), recoverPanic())
+	r.Use(requestLogger(), recoverPanic(), s.loginGate())
 	r.GET("/healthz", s.healthz)
 
 	api := r.Group("/api")
