@@ -86,9 +86,30 @@ in
         description = "Number of backup sets to keep. Older sets are deleted after each run.";
       };
     };
+
+    publicHostname = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "git.example.com";
+      description = ''
+        Public hostname that users reach forge at, for example the hostname
+        routed through the Cloudflare Tunnel. Exported to the server as
+        FORGE_PUBLIC_HOSTNAME for links and clone URLs. Null leaves it unset.
+        The tunnel must route this hostname to `addr`; see the README.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion =
+          cfg.publicHostname == null
+          || builtins.match "[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*" cfg.publicHostname != null;
+        message = "services.forge.publicHostname must be a bare DNS hostname (lowercase letters, digits, hyphens, dots), without a scheme or port.";
+      }
+    ];
+
     # Postgres runs on this host. The forge role authenticates over the local
     # unix socket by peer auth, so there is no password to store or leak.
     services.postgresql = {
@@ -128,6 +149,8 @@ in
 
       environment = {
         FORGE_DSN = "postgres://forge@/forge?host=/run/postgresql&sslmode=disable";
+      } // lib.optionalAttrs (cfg.publicHostname != null) {
+        FORGE_PUBLIC_HOSTNAME = cfg.publicHostname;
       };
 
       serviceConfig = {

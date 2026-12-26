@@ -40,3 +40,31 @@ curl -s http://127.0.0.1:8080/healthz
 Adjust the paths and the listen address if you changed `dataDir`, `directory`,
 or `addr`. Restore a set as a unit: the database dump and the repos tarball
 come from the same run.
+## Public hostname and Cloudflare Tunnel
+
+forge listens on loopback (`services.forge.addr`, default `127.0.0.1:8080`)
+and opens no port. Set the public hostname so forge knows the name users see:
+
+```nix
+services.forge = {
+  enable = true;
+  publicHostname = "git.example.com";
+};
+```
+
+The value is exported as `FORGE_PUBLIC_HOSTNAME`. It must be a bare hostname,
+with no scheme, port, or path.
+
+To route that hostname through a Cloudflare Tunnel, add an ingress rule to the
+tunnel's configuration (cloudflared `config.yml`, or the ingress settings in
+the Zero Trust dashboard). The rule points the hostname at the loopback
+address, and the catch-all rule must come last:
+
+```yaml
+ingress:
+  - hostname: git.example.com
+    service: http://127.0.0.1:8080
+  - service: http_status:404
+```
+
+The tunnel terminates TLS, so forge serves plain HTTP behind it.
