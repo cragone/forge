@@ -22,10 +22,17 @@ import (
 	"strings"
 )
 
-const repoUsage = "usage: forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]"
+const repoUsage = `usage: forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]
+       forge repo member list <name> [--json]
+       forge repo member add <name> <user> [--json]
+       forge repo member remove <name> <user> [--json]
+       forge repo audit <name> [--json] [--limit N]   (owner only)`
 
 // runRepo handles `forge repo ...` and returns the exit code.
 func runRepo(args []string, stdout, stderr io.Writer) int {
+	if len(args) >= 1 && (args[0] == "member" || args[0] == "audit") {
+		return runRepoOwned(args, stdout, stderr)
+	}
 	if len(args) < 1 || args[0] != "create" {
 		fmt.Fprintln(stderr, repoUsage)
 		return 2

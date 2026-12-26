@@ -168,7 +168,7 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 // runClient runs a remote CLI command and returns the exit code.
 func runClient(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: forge board ... | forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]")
+		fmt.Fprintln(stderr, "usage: forge board ... | forge repo create|member|audit ...")
 		return 2
 	}
 	switch args[0] {
