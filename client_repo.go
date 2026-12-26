@@ -36,12 +36,16 @@ const repoUsage = `usage: forge repo list [--json]
        forge repo member list <name> [--json]
        forge repo member add <name> <user> [--json]
        forge repo member remove <name> <user> [--json]
-       forge repo audit <name> [--json] [--limit N]   (owner only)`
+       forge repo audit <name> [--json] [--limit N]   (owner only)
+       forge repo tree|blob|raw|commits|commit|branches|tags|readme <name> [...] [--ref REF] [--json]`
 
 // runRepo handles `forge repo ...` and returns the exit code.
 func runRepo(args []string, stdout, stderr io.Writer) int {
 	if len(args) >= 1 && (args[0] == "member" || args[0] == "audit") {
 		return runRepoOwned(args, stdout, stderr)
+	}
+	if len(args) >= 1 && repoBrowseCommands[args[0]] {
+		return runRepoBrowse(args, stdout, stderr)
 	}
 	if len(args) < 1 {
 		fmt.Fprintln(stderr, repoUsage)
