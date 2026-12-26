@@ -99,7 +99,7 @@ in
       default = "127.0.0.1:8080";
       description = ''
         Listen address. Loopback by default: public access goes through the
-        Super Matrix relay on this host, so no port is opened here.
+        edge relay on this host, so no port is opened here.
       '';
     };
 
@@ -141,7 +141,7 @@ in
       example = "git.example.com";
       description = ''
         Public hostname that users reach forge at. It is served through the
-        Super Matrix relay (see the README). Exported to the server as
+        edge relay (see the README). Exported to the server as
         FORGE_PUBLIC_HOSTNAME for links, clone URLs and login redirects. Null
         leaves it unset. Required when authValidateURL is set.
       '';

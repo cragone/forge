@@ -40,12 +40,12 @@ curl -s http://127.0.0.1:8080/healthz
 Adjust the paths and the listen address if you changed `dataDir`, `directory`,
 or `addr`. Restore a set as a unit: the database dump and the repos tarball
 come from the same run.
-## Public hostname and the Super Matrix edge
+## Public hostname and the edge relay
 
 forge listens on loopback (`services.forge.addr`, default `127.0.0.1:8080`)
-and opens no port. Super Matrix is the only public edge. A Super Matrix relay
-on the same host dials out to Super Matrix, and a route in
-`supermatrix/supermatrix.yaml` sends the public hostname to the relay. Set the
+and opens no port. The edge relay is the only public edge. An edge relay on
+the same host dials out to the edge, and a route in the relay's own config
+sends the public hostname to the relay. Set the
 hostname so forge knows the name users see:
 
 ```nix

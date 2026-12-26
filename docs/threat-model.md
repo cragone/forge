@@ -23,8 +23,8 @@ rollout.
 - Go server to `git` subprocesses. Arguments are passed directly, never
   through a shell. Diffs run with external diff and textconv disabled.
 - Go server to Postgres, through gorm and goose.
-- Go server to charlesragone-auth, for the web login gate.
-- The local Super Matrix relay (127.0.0.1). It is the only source whose
+- Go server to the front-door auth service, for the web login gate.
+- The local edge relay (127.0.0.1). It is the only source whose
   `X-Forwarded-For` is trusted.
 
 ## Controls in place
