@@ -1,0 +1,344 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/cgi"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+// User is a forge account. Only a hash of the access token is stored.
+type User struct {
+	ID        uint      `gorm:"primaryKey"`
+	Name      string    `gorm:"uniqueIndex;not null"`
+	TokenHash string    `gorm:"uniqueIndex;not null"`
+	CreatedAt time.Time `gorm:"not null"`
+}
+
+// Repo is a bare git repository stored under reposDir as <name>.git.
+type Repo struct {
+	ID        uint      `gorm:"primaryKey"`
+	Name      string    `gorm:"uniqueIndex;not null"`
+	OwnerID   uint      `gorm:"not null"`
+	CreatedAt time.Time `gorm:"not null"`
+}
+
+type server struct {
+	db       *gorm.DB
+	reposDir string
+}
+
+var (
+	nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	refRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+)
+
+// newUser creates a user and returns their one-time access token.
+func newUser(db *gorm.DB, name string) (string, error) {
+	if !nameRe.MatchString(name) {
+		return "", errors.New("invalid user name")
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(buf)
+	u := User{Name: name, TokenHash: hashToken(token), CreatedAt: time.Now()}
+	if err := db.Create(&u).Error; err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// requireAuth accepts "Authorization: Bearer <token>" or Basic auth with the
+// token as the password (what git sends).
+func (s *server) requireAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token := ""
+		if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
+			token = strings.TrimPrefix(h, "Bearer ")
+		} else if _, pass, ok := c.Request.BasicAuth(); ok {
+			token = pass
+		}
+		if token == "" {
+			c.Header("WWW-Authenticate", `Basic realm="forge"`)
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+			return
+		}
+		var u User
+		if err := s.db.Where("token_hash = ?", hashToken(token)).First(&u).Error; err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+			return
+		}
+		c.Set("user", u)
+		c.Next()
+	}
+}
+
+func (s *server) routes() *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery())
+
+	api := r.Group("/api")
+	api.GET("/repos", s.listRepos)
+	api.POST("/repos", s.requireAuth(), s.createRepo)
+	api.GET("/repos/:name/commits", s.commits)
+	api.GET("/repos/:name/tree", s.tree)
+	api.GET("/repos/:name/blob", s.blob)
+
+	// Git over smart HTTP. Reads are anonymous; receive-pack (push) needs a token.
+	gitHandler := s.gitHTTP()
+	r.Any("/git/*path", func(c *gin.Context) {
+		if isPush(c.Request) {
+			if !s.authed(c) {
+				return
+			}
+		}
+		gitHandler.ServeHTTP(c.Writer, c.Request)
+	})
+	return r
+}
+
+// authed runs the auth check inline and reports whether the request may go on.
+func (s *server) authed(c *gin.Context) bool {
+	s.requireAuth()(c)
+	return !c.IsAborted()
+}
+
+func isPush(r *http.Request) bool {
+	return strings.Contains(r.URL.Path, "git-receive-pack") ||
+		r.URL.Query().Get("service") == "git-receive-pack"
+}
+
+// gitHTTP serves the repos with git's own http-backend CGI program.
+func (s *server) gitHTTP() http.Handler {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		panic("git not found in PATH: " + err.Error())
+	}
+	absRepos, err := filepath.Abs(s.reposDir)
+	if err != nil {
+		panic(err)
+	}
+	return &cgi.Handler{
+		Path: gitBin,
+		Args: []string{"http-backend"},
+		Root: "/git",
+		Env: []string{
+			"GIT_PROJECT_ROOT=" + absRepos,
+			"GIT_HTTP_EXPORT_ALL=1",
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http.receivepack",
+			"GIT_CONFIG_VALUE_0=true",
+		},
+	}
+}
+
+func (s *server) listRepos(c *gin.Context) {
+	var repos []Repo
+	if err := s.db.Order("name").Find(&repos).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, repos)
+}
+
+func (s *server) createRepo(c *gin.Context) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || !nameRe.MatchString(in.Name) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid repo name"})
+		return
+	}
+	u := c.MustGet("user").(User)
+
+	dir := filepath.Join(s.reposDir, in.Name+".git")
+	if out, err := exec.Command("git", "init", "--bare", "-q", "--initial-branch=main", dir).CombinedOutput(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "git init failed: " + string(out)})
+		return
+	}
+	repo := Repo{Name: in.Name, OwnerID: u.ID, CreatedAt: time.Now()}
+	if err := s.db.Create(&repo).Error; err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "repo already exists"})
+		return
+	}
+	c.JSON(http.StatusCreated, repo)
+}
+
+// repoDir looks the repo up in the database and returns its bare path.
+func (s *server) repoDir(c *gin.Context) (string, bool) {
+	name := c.Param("name")
+	if !nameRe.MatchString(name) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid repo name"})
+		return "", false
+	}
+	var repo Repo
+	if err := s.db.Where("name = ?", name).First(&repo).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "repo not found"})
+		return "", false
+	}
+	return filepath.Join(s.reposDir, name+".git"), true
+}
+
+// gitIn runs git against a bare repo. Arguments are passed directly, never
+// through a shell.
+func gitIn(dir string, args ...string) ([]byte, error) {
+	return exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+}
+
+// ref returns the requested ref or HEAD, rejecting anything that could be
+// read as a git option.
+func ref(c *gin.Context) (string, bool) {
+	r := c.DefaultQuery("ref", "HEAD")
+	if !refRe.MatchString(r) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid ref"})
+		return "", false
+	}
+	return r, true
+}
+
+// cleanPath rejects absolute paths and any traversal.
+func cleanPath(c *gin.Context) (string, bool) {
+	p := c.DefaultQuery("path", "")
+	if p == "" {
+		return "", true
+	}
+	if strings.HasPrefix(p, "/") || strings.Contains(p, "..") || strings.ContainsAny(p, "\x00:") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid path"})
+		return "", false
+	}
+	return filepath.ToSlash(filepath.Clean(p)), true
+}
+
+func (s *server) commits(c *gin.Context) {
+	dir, ok := s.repoDir(c)
+	if !ok {
+		return
+	}
+	r, ok := ref(c)
+	if !ok {
+		return
+	}
+	out, err := gitIn(dir, "log", "--format=%H%x1f%an%x1f%at%x1f%s", "-n", "50", r, "--")
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "ref not found"})
+		return
+	}
+	type commit struct {
+		Hash    string `json:"hash"`
+		Author  string `json:"author"`
+		Time    int64  `json:"time"`
+		Subject string `json:"subject"`
+	}
+	var list []commit
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.SplitN(line, "\x1f", 4)
+		if len(f) != 4 {
+			continue
+		}
+		var t int64
+		for _, ch := range f[2] {
+			t = t*10 + int64(ch-'0')
+		}
+		list = append(list, commit{Hash: f[0], Author: f[1], Time: t, Subject: f[3]})
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+func (s *server) tree(c *gin.Context) {
+	dir, ok := s.repoDir(c)
+	if !ok {
+		return
+	}
+	r, ok := ref(c)
+	if !ok {
+		return
+	}
+	p, ok := cleanPath(c)
+	if !ok {
+		return
+	}
+	target := r
+	if p != "" {
+		target = r + ":" + p
+	}
+	out, err := gitIn(dir, "ls-tree", "--format=%(objecttype)%x1f%(path)", target)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "path not found"})
+		return
+	}
+	type entry struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+	}
+	list := []entry{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		f := strings.SplitN(line, "\x1f", 2)
+		if len(f) != 2 {
+			continue
+		}
+		kind := "blob"
+		if f[0] == "tree" {
+			kind = "tree"
+		}
+		list = append(list, entry{Type: kind, Name: f[1]})
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+const maxBlobBytes = 1 << 20 // 1 MiB
+
+func (s *server) blob(c *gin.Context) {
+	dir, ok := s.repoDir(c)
+	if !ok {
+		return
+	}
+	r, ok := ref(c)
+	if !ok {
+		return
+	}
+	p, ok := cleanPath(c)
+	if !ok || p == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
+		return
+	}
+	spec := r + ":" + p
+	size, err := gitIn(dir, "cat-file", "-s", spec)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+		return
+	}
+	var n int64
+	for _, ch := range strings.TrimSpace(string(size)) {
+		n = n*10 + int64(ch-'0')
+	}
+	if n > maxBlobBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large to display"})
+		return
+	}
+	data, err := gitIn(dir, "cat-file", "blob", spec)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
+		return
+	}
+	c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
+}
