@@ -3,6 +3,54 @@
 let
   cfg = config.services.forge;
 
+  forgeDsn = "postgres://forge@/forge?host=/run/postgresql&sslmode=disable";
+
+  # The two commands sshd runs (see ssh_git.go). The DSN is the same peer-auth
+  # socket the service uses, so there is no secret. Arguments come from sshd
+  # and are passed through "$@", never interpreted.
+  sshGitShell = pkgs.writeShellScript "forge-git-shell" ''
+    export FORGE_DSN=${lib.escapeShellArg forgeDsn}
+    export PATH=${lib.makeBinPath [ pkgs.git ]}
+    exec ${cfg.package}/bin/forge ssh-git-shell --data ${lib.escapeShellArg "${cfg.dataDir}/repos"} "$@"
+  '';
+
+  sshAuthorizedKeys = pkgs.writeShellScript "forge-ssh-keys" ''
+    export FORGE_DSN=${lib.escapeShellArg forgeDsn}
+    exec ${cfg.package}/bin/forge ssh-authorized-keys --login forge --shell ${sshGitShell} "$@"
+  '';
+
+  sshdConfig = pkgs.writeText "forge-sshd_config" ''
+    Port ${toString cfg.ssh.port}
+    ListenAddress ${cfg.ssh.listenAddress}
+    HostKey /var/lib/forge-ssh/ssh_host_ed25519_key
+    PidFile /run/forge-sshd.pid
+    LogLevel INFO
+
+    # Keys come only from forge's database, never from ~/.ssh.
+    AuthorizedKeysFile none
+    AuthorizedKeysCommand /etc/ssh/forge-ssh-keys %u %t %k
+    AuthorizedKeysCommandUser forge
+    AllowUsers forge
+
+    PubkeyAuthentication yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    PermitRootLogin no
+    PermitEmptyPasswords no
+    UsePAM yes
+    # The commands live in /nix/store, which sshd rejects under StrictModes
+    # (group-writable directory). No ~/.ssh files are read, so nothing else
+    # depends on StrictModes.
+    StrictModes no
+    PermitTTY no
+    X11Forwarding no
+    AllowTcpForwarding no
+    AllowAgentForwarding no
+    PermitTunnel no
+    PermitUserEnvironment no
+    AcceptEnv GIT_PROTOCOL
+  '';
+
   backupScript = pkgs.writeShellApplication {
     name = "forge-backup";
     runtimeInputs = [
@@ -126,6 +174,35 @@ in
       description = "Names of the session cookies sent to authValidateURL. Required when authValidateURL is set.";
     };
 
+    ssh = {
+      enable = lib.mkEnableOption "git over SSH, served by a separate sshd that runs forge's git shell";
+
+      listenAddress = lib.mkOption {
+        type = lib.types.str;
+        default = "127.0.0.1";
+        description = ''
+          Address forge's sshd listens on. Loopback by default, like addr.
+          Use an address clients can reach to allow SSH from other machines.
+        '';
+      };
+
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 2222;
+        description = ''
+          Port of forge's sshd. It is separate from the host's own sshd, so
+          the host's administrative SSH is not changed. Clients connect as
+          the forge user: ssh://forge@HOST:PORT/REPO.git
+        '';
+      };
+
+      openFirewall = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Open ssh.port in the host firewall.";
+      };
+    };
+
     authLoginURL = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -173,6 +250,35 @@ in
     };
     users.groups.forge = { };
 
+    # forge's sshd runs the forced command as the forge user, and sshd needs
+    # a shell to run it. Keys only ever get the forced command, no pty.
+    users.users.forge.shell = lib.mkIf cfg.ssh.enable "${pkgs.bashInteractive}/bin/bash";
+
+    # OpenSSH's privilege separation user. The host's own sshd module defines
+    # it too, so it is only defined here when that module is off.
+    users.users.sshd = lib.mkIf (cfg.ssh.enable && !config.services.openssh.enable) {
+      isSystemUser = true;
+      group = "sshd";
+      description = "SSH privilege separation user";
+    };
+    users.groups.sshd = lib.mkIf (cfg.ssh.enable && !config.services.openssh.enable) { };
+
+    # The forge user's password is locked, which OpenSSH refuses unless PAM
+    # decides the account. This PAM service makes sshd use PAM for accounts.
+    security.pam.services.sshd = lib.mkIf cfg.ssh.enable { };
+
+    networking.firewall.allowedTCPPorts = lib.mkIf (cfg.ssh.enable && cfg.ssh.openFirewall) [ cfg.ssh.port ];
+
+    # sshd refuses an AuthorizedKeysCommand whose path runs through a
+    # directory that is not root-owned and private, and /nix/store is not.
+    # A symlink does not help (sshd resolves it), so this is a root-owned
+    # copy of the wrapper under /etc/ssh. The wrapper itself runs from the
+    # store.
+    environment.etc."ssh/forge-ssh-keys" = lib.mkIf cfg.ssh.enable {
+      source = sshAuthorizedKeys;
+      mode = "0755";
+    };
+
     systemd.tmpfiles.rules = [
       "d ${cfg.dataDir} 0750 forge forge -"
       "d ${cfg.dataDir}/repos 0750 forge forge -"
@@ -191,7 +297,7 @@ in
       path = [ pkgs.git ];
 
       environment = {
-        FORGE_DSN = "postgres://forge@/forge?host=/run/postgresql&sslmode=disable";
+        FORGE_DSN = forgeDsn;
       } // lib.optionalAttrs (cfg.publicHostname != null) {
         FORGE_PUBLIC_HOSTNAME = cfg.publicHostname;
       } // lib.optionalAttrs (cfg.authValidateURL != null) {
@@ -215,6 +321,32 @@ in
         ProtectHome = true;
         PrivateTmp = true;
         ReadWritePaths = [ cfg.dataDir ];
+      };
+    };
+
+    # forge's own sshd, separate from the host's. It keeps its host key in its
+    # state directory. Keys come only from forge's database (AuthorizedKeysCommand),
+    # and every key gets the forced git shell.
+    systemd.services.forge-sshd = lib.mkIf cfg.ssh.enable {
+      description = "forge git over SSH (sshd)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" "forge.service" ];
+
+      serviceConfig = {
+        ExecStartPre = pkgs.writeShellScript "forge-sshd-prepare" ''
+          set -eu
+          key=/var/lib/forge-ssh/ssh_host_ed25519_key
+          if [ ! -s "$key" ]; then
+            ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -f "$key"
+          fi
+          ${pkgs.openssh}/bin/sshd -t -f ${sshdConfig}
+        '';
+        ExecStart = "${pkgs.openssh}/bin/sshd -D -e -f ${sshdConfig}";
+        StateDirectory = "forge-ssh";
+        StateDirectoryMode = "0700";
+        KillMode = "process";
+        Restart = "on-failure";
+        RestartSec = "5s";
       };
     };
 
