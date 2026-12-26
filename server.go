@@ -30,10 +30,12 @@ type User struct {
 
 // Repo is a bare git repository stored under reposDir as <name>.git.
 type Repo struct {
-	ID        uint      `gorm:"primaryKey"`
-	Name      string    `gorm:"uniqueIndex;not null"`
-	OwnerID   uint      `gorm:"not null"`
-	CreatedAt time.Time `gorm:"not null"`
+	ID          uint      `gorm:"primaryKey"`
+	Name        string    `gorm:"uniqueIndex;not null"`
+	OwnerID     uint      `gorm:"not null"`
+	Description string    `gorm:"not null"`
+	Private     bool      `gorm:"column:is_private;not null"`
+	CreatedAt   time.Time `gorm:"not null"`
 }
 
 type server struct {
@@ -73,16 +75,36 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// authenticate checks "Authorization: Bearer <token>" or Basic auth with the
-// token as the password (what git sends). On failure it writes the response
-// and reports false.
-func (s *server) authenticate(c *gin.Context) (User, bool) {
-	token := ""
-	if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		token = strings.TrimPrefix(h, "Bearer ")
-	} else if _, pass, ok := c.Request.BasicAuth(); ok {
-		token = pass
+// requestToken returns the token from "Authorization: Bearer <token>" or from
+// Basic auth with the token as the password (what git sends), or "".
+func requestToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return strings.TrimPrefix(h, "Bearer ")
 	}
+	if _, pass, ok := r.BasicAuth(); ok {
+		return pass
+	}
+	return ""
+}
+
+// optionalUser returns the user behind the request's token, if it has a valid
+// one. It never writes a response.
+func (s *server) optionalUser(r *http.Request) (User, bool) {
+	token := requestToken(r)
+	if token == "" {
+		return User{}, false
+	}
+	var u User
+	if err := s.db.Where("token_hash = ?", hashToken(token)).First(&u).Error; err != nil {
+		return User{}, false
+	}
+	return u, true
+}
+
+// authenticate requires a valid token. On failure it writes the response and
+// reports false.
+func (s *server) authenticate(c *gin.Context) (User, bool) {
+	token := requestToken(c.Request)
 	if token == "" {
 		c.Header("WWW-Authenticate", `Basic realm="forge"`)
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
@@ -116,6 +138,8 @@ func (s *server) routes() *gin.Engine {
 	api := r.Group("/api")
 	api.GET("/repos", s.listRepos)
 	api.POST("/repos", s.requireAuth(), s.createRepo)
+	api.PATCH("/repos/:name", s.requireAuth(), s.updateRepo)
+	api.DELETE("/repos/:name", s.requireAuth(), s.deleteRepo)
 	api.GET("/repos/:name/commits", s.commits)
 	api.GET("/repos/:name/tree", s.tree)
 	api.GET("/repos/:name/blob", s.blob)
@@ -156,6 +180,17 @@ func (s *server) gitAccess() gin.HandlerFunc {
 		}
 		var repo Repo
 		if err := s.db.Where("name = ?", name).First(&repo).Error; err != nil {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "repo not found"})
+			return
+		}
+		// A private repo answers 404 to everyone outside it, so its
+		// existence is not revealed.
+		readable, err := s.canRead(c.Request, repo)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "access check failed"})
+			return
+		}
+		if !readable {
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "repo not found"})
 			return
 		}
@@ -208,8 +243,14 @@ func (s *server) gitHTTP() http.Handler {
 }
 
 func (s *server) listRepos(c *gin.Context) {
+	q := s.db.Order("name")
+	if u, ok := s.optionalUser(c.Request); ok {
+		q = q.Where("is_private = false OR owner_id = ? OR id IN (SELECT repo_id FROM repo_members WHERE user_id = ?)", u.ID, u.ID)
+	} else {
+		q = q.Where("is_private = false")
+	}
 	var repos []Repo
-	if err := s.db.Order("name").Find(&repos).Error; err != nil {
+	if err := q.Find(&repos).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -218,20 +259,26 @@ func (s *server) listRepos(c *gin.Context) {
 
 func (s *server) createRepo(c *gin.Context) {
 	var in struct {
-		Name string `json:"name"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Private     bool   `json:"private"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil || !nameRe.MatchString(in.Name) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid repo name"})
 		return
 	}
+	if !validDescription(in.Description) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid description"})
+		return
+	}
 	u := c.MustGet("user").(User)
 
-	dir := filepath.Join(s.reposDir, in.Name+".git")
+	dir := s.repoPath(in.Name)
 	if out, err := exec.Command("git", "init", "--bare", "-q", "--initial-branch=main", dir).CombinedOutput(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "git init failed: " + string(out)})
 		return
 	}
-	repo := Repo{Name: in.Name, OwnerID: u.ID, CreatedAt: time.Now()}
+	repo := Repo{Name: in.Name, OwnerID: u.ID, Description: in.Description, Private: in.Private, CreatedAt: time.Now()}
 	if err := s.db.Create(&repo).Error; err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "repo already exists"})
 		return
@@ -251,7 +298,16 @@ func (s *server) repoDir(c *gin.Context) (string, bool) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "repo not found"})
 		return "", false
 	}
-	return filepath.Join(s.reposDir, name+".git"), true
+	readable, err := s.canRead(c.Request, repo)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "access check failed"})
+		return "", false
+	}
+	if !readable {
+		c.JSON(http.StatusNotFound, gin.H{"error": "repo not found"})
+		return "", false
+	}
+	return s.repoPath(name), true
 }
 
 // gitIn runs git against a bare repo. Arguments are passed directly, never
