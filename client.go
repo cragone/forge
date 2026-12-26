@@ -29,7 +29,7 @@ import (
 )
 
 // clientCommands are the first arguments that select the remote CLI.
-var clientCommands = map[string]bool{"board": true}
+var clientCommands = map[string]bool{"board": true, "repo": true}
 
 // clientConfig is where the server is and how to authenticate.
 type clientConfig struct {
@@ -168,12 +168,14 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 // runClient runs a remote CLI command and returns the exit code.
 func runClient(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 2 {
-		fmt.Fprintln(stderr, "usage: forge board show <repo> [--week YYYY-Www|unscheduled] [--json]")
+		fmt.Fprintln(stderr, "usage: forge board ... | forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]")
 		return 2
 	}
 	switch args[0] {
 	case "board":
 		return runBoard(args[1:], stdout, stderr)
+	case "repo":
+		return runRepo(args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 	return 2

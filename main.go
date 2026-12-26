@@ -10,6 +10,7 @@
 //	forge -addr :8080           # run the server
 //	forge board show <repo> [--week YYYY-Www|unscheduled] [--json]   # remote CLI, see client.go
 //	                            # (reads FORGE_URL and FORGE_TOKEN or the config file)
+//	forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]
 //
 // Configuration:
 //
