@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,9 @@ type server struct {
 	authValidate   *url.URL // charlesragone-auth /auth/validate
 	loginPage      string   // charlesragone-auth login page, derived from authValidate
 	publicHostname string   // public hostname used for the rd= return URL
+
+	// Failed token attempts per client address (security.go). Zero value is ready.
+	tokenFails attemptLimiter
 }
 
 var (
@@ -110,8 +114,14 @@ func (s *server) authenticate(c *gin.Context) (User, bool) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 		return User{}, false
 	}
+	ip := clientAddr(c.Request)
+	if s.tokenFails.locked(ip) {
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try later"})
+		return User{}, false
+	}
 	var u User
 	if err := s.db.Where("token_hash = ?", hashToken(token)).First(&u).Error; err != nil {
+		s.tokenFails.fail(ip)
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 		return User{}, false
 	}
@@ -135,7 +145,7 @@ func (s *server) routes() *gin.Engine {
 	r.Use(requestLogger(), recoverPanic(), s.loginGate())
 	r.GET("/healthz", s.healthz)
 
-	api := r.Group("/api")
+	api := r.Group("/api", limitAPIBody())
 	api.GET("/repos", s.listRepos)
 	api.POST("/repos", s.requireAuth(), s.createRepo)
 	api.PATCH("/repos/:name", s.requireAuth(), s.updateRepo)
@@ -146,9 +156,10 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/members", s.requireAuth(), s.listMembers)
 	api.POST("/repos/:name/members", s.requireAuth(), s.addMember)
 	api.DELETE("/repos/:name/members/:user", s.requireAuth(), s.removeMember)
+	api.GET("/repos/:name/audit", s.requireAuth(), s.listAudit)
 
 	// Git over smart HTTP. Access is checked by gitAccess.
-	r.Any("/git/*path", s.gitAccess(), gin.WrapH(s.gitHTTP()))
+	r.Any("/git/*path", s.gitAccess(), limitGitBody(), gin.WrapH(s.gitHTTP()))
 	return r
 }
 
@@ -194,6 +205,7 @@ func (s *server) gitAccess() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "repo not found"})
 			return
 		}
+		actor := ""
 		if isPush(c.Request) {
 			u, ok := s.authenticate(c)
 			if !ok {
@@ -208,8 +220,20 @@ func (s *server) gitAccess() gin.HandlerFunc {
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "no push access to this repo"})
 				return
 			}
+			actor = u.Name
+			// A push gets pushTimeout to send its pack and to get the answer.
+			// The deadlines end a stalled upload, so git stops reading.
+			rc := http.NewResponseController(c.Writer)
+			deadline := time.Now().Add(pushTimeout)
+			_ = rc.SetReadDeadline(deadline)
+			_ = rc.SetWriteDeadline(deadline)
 		}
 		c.Next()
+		// Audit the push once git has answered it: the POST that carries the
+		// pack is the push itself. The status shows whether it was accepted.
+		if actor != "" && c.Request.Method == http.MethodPost && strings.HasSuffix(c.Request.URL.Path, "/git-receive-pack") {
+			s.audit(AuditEvent{Event: "git.push", Actor: actor, Repo: name, Status: c.Writer.Status(), IP: clientAddr(c.Request)})
+		}
 	}
 }
 
@@ -235,9 +259,11 @@ func (s *server) gitHTTP() http.Handler {
 		Env: []string{
 			"GIT_PROJECT_ROOT=" + absRepos,
 			"GIT_HTTP_EXPORT_ALL=1",
-			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_COUNT=2",
 			"GIT_CONFIG_KEY_0=http.receivepack",
 			"GIT_CONFIG_VALUE_0=true",
+			"GIT_CONFIG_KEY_1=receive.maxInputSize",
+			"GIT_CONFIG_VALUE_1=" + strconv.Itoa(maxGitBodyBytes),
 		},
 	}
 }
@@ -283,6 +309,7 @@ func (s *server) createRepo(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "repo already exists"})
 		return
 	}
+	s.audit(AuditEvent{Event: "repo.create", Actor: u.Name, Repo: in.Name, Status: http.StatusCreated, IP: clientAddr(c.Request)})
 	c.JSON(http.StatusCreated, repo)
 }
 

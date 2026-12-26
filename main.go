@@ -73,6 +73,7 @@ func main() {
 	}
 
 	s := &server{db: db, reposDir: *dataDir, publicHostname: os.Getenv("FORGE_PUBLIC_HOSTNAME")}
+	go s.auditRetentionLoop()
 	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
 		validate, err := parseValidateURL(raw)
 		if err != nil {

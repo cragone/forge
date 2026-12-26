@@ -1,0 +1,56 @@
+# forge threat model
+
+Working document for the security hardening in issue #17. Values marked
+"owner default" were set by the owner and should be reviewed before a wider
+rollout.
+
+## Assets
+- Repository contents, including private repos.
+- Access tokens. Only their SHA-256 hashes are stored.
+- The audit log.
+- The host the server runs on (the repos directory and the database).
+
+## Actors
+- Anonymous clients: can clone and browse public repos.
+- Token holders: can push to repos they own or are members of, and create repos.
+- Network attackers: can send arbitrary requests to the public hostname.
+- Browsers behind the login gate: reach the web UI only through charlesragone-auth.
+- The service user on the box: runs the CLI admin commands and has database access.
+
+## Trust boundaries
+- HTTP request to the Go server. Input is validated at the boundary: names
+  (`nameRe`), refs (`refRe`), paths (`cleanPath`), object names (hex only).
+- Go server to `git` subprocesses. Arguments are passed directly, never
+  through a shell. Diffs run with external diff and textconv disabled.
+- Go server to Postgres, through gorm and goose.
+- Go server to charlesragone-auth, for the web login gate.
+- The local Super Matrix relay (127.0.0.1). It is the only source whose
+  `X-Forwarded-For` is trusted.
+
+## Controls in place
+- Private repos answer 404 to anyone who is not the owner or a member.
+- Token attempts: at most 20 failed attempts per client address in 15 minutes
+  (owner default). After that, requests that present a token from that
+  address get 429 until the window ends. The address is the TCP peer address,
+  except that a connection from 127.0.0.1 uses the last `X-Forwarded-For`
+  entry (the relay's view of the client).
+- Tokens: several per user, each with a label, an optional expiry and a
+  revocation time. Disabling a user stops all their tokens at once. Admin
+  operations are CLI-only, run as the service user, with no HTTP API.
+- API request bodies are capped at 1 MiB.
+- Git request bodies are capped at 100 MiB (owner default). The same value is
+  set as `receive.maxInputSize`, so git refuses an oversized pack too.
+- A push has 10 minutes to send its pack and get an answer (owner default).
+  Per-request deadlines end a stalled upload.
+- Audit log (`audit_events`): repo creation and deletion, and each push
+  (`POST git-receive-pack`) with its HTTP status. Each entry holds the user
+  name, repo, status and client address. It never holds tokens or emails.
+  Events are kept for 90 days (owner default). Owners can read their repo's
+  events at `GET /api/repos/:name/audit`. No one else can.
+
+## Known gaps
+- Git clone and fetch responses are not size-limited. Only request bodies are.
+- `X-Forwarded-For` is trusted only from 127.0.0.1. Any other proxy setup
+  would need a change here.
+- The request logger uses gin's `ClientIP`, which trusts forwarded headers
+  from any peer. Log lines may show a client address that a caller set.
