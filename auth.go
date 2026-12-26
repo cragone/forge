@@ -35,6 +35,16 @@ type Authenticator interface {
 	LoginURL(returnTo string) string
 }
 
+// identityAuthenticator is implemented by providers that also name the
+// identity behind an allowed request. The gate uses it when present. The
+// Authenticator interface itself does not change.
+type identityAuthenticator interface {
+	AuthenticateIdentity(r *http.Request) (Verdict, string, error)
+}
+
+// maxIdentityLen bounds the identity value a provider may send.
+const maxIdentityLen = 255
+
 // authTimeout bounds one call to the provider's validate endpoint.
 const authTimeout = 5 * time.Second
 
@@ -54,12 +64,22 @@ type forwardAuth struct {
 	validateURL string
 	loginURL    string
 	cookies     []string
+	// identityHeader names the validate response header that carries the
+	// provider's stable user id. Empty means no identity is read, and browser
+	// sign-in into forge is refused.
+	identityHeader string
 }
 
 // newForwardAuth checks the configuration at startup, so a typo fails the
 // service instead of locking every request out later. loginURL may be empty,
 // which means the root of the validate URL's origin.
 func newForwardAuth(validateRaw, loginRaw string, cookies []string) (*forwardAuth, error) {
+	return newForwardAuthIdentity(validateRaw, loginRaw, cookies, "")
+}
+
+// newForwardAuthIdentity is newForwardAuth with the name of the validate
+// response header that carries the identity. identityHeader may be empty.
+func newForwardAuthIdentity(validateRaw, loginRaw string, cookies []string, identityHeader string) (*forwardAuth, error) {
 	validate, err := parseHTTPURL("auth validate URL", validateRaw)
 	if err != nil {
 		return nil, err
@@ -75,7 +95,23 @@ func newForwardAuth(validateRaw, loginRaw string, cookies []string) (*forwardAut
 	if len(cookies) == 0 {
 		return nil, fmt.Errorf("auth needs at least one session cookie name")
 	}
-	return &forwardAuth{validateURL: validate.String(), loginURL: login, cookies: cookies}, nil
+	if identityHeader != "" && !validHeaderName(identityHeader) {
+		return nil, fmt.Errorf("auth identity header %q is not a valid header name", identityHeader)
+	}
+	return &forwardAuth{validateURL: validate.String(), loginURL: login, cookies: cookies, identityHeader: identityHeader}, nil
+}
+
+// validHeaderName reports whether s is a plain HTTP header name.
+func validHeaderName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func parseHTTPURL(what, raw string) (*url.URL, error) {
@@ -101,6 +137,15 @@ func (f *forwardAuth) LoginURL(returnTo string) string {
 }
 
 func (f *forwardAuth) Authenticate(r *http.Request) (Verdict, error) {
+	v, _, err := f.AuthenticateIdentity(r)
+	return v, err
+}
+
+// AuthenticateIdentity is Authenticate, and also returns the identity the
+// provider named on an allowed request. It is empty when no identity header is
+// configured or the provider sent none. The identity comes from the provider's
+// answer, never from the request.
+func (f *forwardAuth) AuthenticateIdentity(r *http.Request) (Verdict, string, error) {
 	var sent []*http.Cookie
 	for _, name := range f.cookies {
 		if c, err := r.Cookie(name); err == nil && c.Value != "" {
@@ -108,30 +153,37 @@ func (f *forwardAuth) Authenticate(r *http.Request) (Verdict, error) {
 		}
 	}
 	if len(sent) == 0 {
-		return NeedsLogin, nil // no network call
+		return NeedsLogin, "", nil // no network call
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.validateURL, nil)
 	if err != nil {
-		return NeedsLogin, err
+		return NeedsLogin, "", err
 	}
 	for _, c := range sent {
 		req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 	}
 	resp, err := authClient.Do(req)
 	if err != nil {
-		return NeedsLogin, err
+		return NeedsLogin, "", err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return Allow, nil
+		identity := ""
+		if f.identityHeader != "" {
+			identity = strings.TrimSpace(resp.Header.Get(f.identityHeader))
+			if len(identity) > maxIdentityLen {
+				return NeedsLogin, "", fmt.Errorf("auth provider sent an identity longer than %d bytes", maxIdentityLen)
+			}
+		}
+		return Allow, identity, nil
 	case http.StatusUnauthorized:
-		return NeedsLogin, nil
+		return NeedsLogin, "", nil
 	}
-	return NeedsLogin, fmt.Errorf("auth provider answered %d", resp.StatusCode)
+	return NeedsLogin, "", fmt.Errorf("auth provider answered %d", resp.StatusCode)
 }
 
 // exemptFromLogin reports whether a request is served without the gate. Only
@@ -178,12 +230,13 @@ func (s *server) loginGate() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
-		verdict, err := s.authn.Authenticate(c.Request)
+		verdict, identity, err := s.checkLogin(c.Request)
 		switch {
 		case err != nil:
 			slog.Warn("login check failed", "error", err)
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "login check unavailable"})
 		case verdict == Allow:
+			c.Set(gateIdentityKey, identity)
 			c.Next()
 		case isMachinePath(c.Request.URL.Path):
 			c.Header("WWW-Authenticate", `Basic realm="forge"`)
@@ -192,6 +245,21 @@ func (s *server) loginGate() gin.HandlerFunc {
 			s.redirectToLogin(c)
 		}
 	}
+}
+
+// gateIdentityKey is the gin context key under which the gate stores the
+// identity the provider named for an allowed request. It is empty when the
+// provider names none.
+const gateIdentityKey = "gate_identity"
+
+// checkLogin asks the Authenticator for a verdict and, when it can, the
+// identity behind it.
+func (s *server) checkLogin(r *http.Request) (Verdict, string, error) {
+	if ia, ok := s.authn.(identityAuthenticator); ok {
+		return ia.AuthenticateIdentity(r)
+	}
+	v, err := s.authn.Authenticate(r)
+	return v, "", err
 }
 
 // validToken reports whether token is a valid forge token.
