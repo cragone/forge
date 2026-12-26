@@ -34,7 +34,7 @@ func eventDB(t *testing.T) *gorm.DB {
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("TRUNCATE repos, users RESTART IDENTITY CASCADE").Error; err != nil {
+	if err := db.Exec("TRUNCATE repos, users, audit_events RESTART IDENTITY CASCADE").Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("FORGE_DSN", dsn)

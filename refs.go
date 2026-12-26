@@ -292,14 +292,17 @@ func (s *server) prepareUpdate(repo Repo, dir, def, actor string, u refUpdate) (
 		pd.Directories = []string{}
 	}
 	pd.CompareURL = s.compareURL(repo.Name, compareBase, compareHead)
-	p.events = append(p.events, pendingEvent{Type: "push", Text: pushText(actor, kind, name, pd), Data: pd})
+	p.events = append(p.events, pendingEvent{Type: "push", Text: pushText(actor, kind, name, pd), Data: pd,
+		Branch: branchOf(kind, name), Paths: pathsOf(p.files)})
 
 	refType := map[string]string{"heads": "branch", "tags": "tag"}[kind]
 	switch {
 	case created:
-		p.events = append(p.events, pendingEvent{Type: refType + ".created", Text: fmt.Sprintf("%s created %s %s", actor, refType, name), Data: refChangeData{Ref: u.Ref, Name: name, SHA: u.New}})
+		p.events = append(p.events, pendingEvent{Type: refType + ".created", Text: fmt.Sprintf("%s created %s %s", actor, refType, name),
+			Data: refChangeData{Ref: u.Ref, Name: name, SHA: u.New}, Branch: branchOf(kind, name)})
 	case deleted:
-		p.events = append(p.events, pendingEvent{Type: refType + ".deleted", Text: fmt.Sprintf("%s deleted %s %s", actor, refType, name), Data: refChangeData{Ref: u.Ref, Name: name, SHA: u.Old}})
+		p.events = append(p.events, pendingEvent{Type: refType + ".deleted", Text: fmt.Sprintf("%s deleted %s %s", actor, refType, name),
+			Data: refChangeData{Ref: u.Ref, Name: name, SHA: u.Old}, Branch: branchOf(kind, name)})
 	}
 	if kind == "heads" && !created && !deleted && u.Old != u.New {
 		merged, err := s.mergedBranches(dir, name, actor, u, p.files)
@@ -309,6 +312,26 @@ func (s *server) prepareUpdate(repo Repo, dir, def, actor string, u refUpdate) (
 		p.events = append(p.events, merged...)
 	}
 	return p, nil
+}
+
+// branchOf is the branch name for filters: set for branches, empty for tags.
+func branchOf(kind, name string) string {
+	if kind == "heads" {
+		return name
+	}
+	return ""
+}
+
+// pathsOf lists every changed path, including the old side of renames.
+func pathsOf(files []fileChange) []string {
+	out := []string{}
+	for _, f := range files {
+		out = append(out, f.Path)
+		if f.OldPath != "" {
+			out = append(out, f.OldPath)
+		}
+	}
+	return out
 }
 
 func pushText(actor, kind, name string, pd pushData) string {
@@ -361,7 +384,7 @@ func (s *server) mergedBranches(dir, into, actor string, u refUpdate, files []fi
 			mt = "fast_forward"
 		}
 		evs = append(evs, pendingEvent{
-			Type: "branch.merged",
+			Type: "branch.merged", Branch: into, Paths: pathsOf(files),
 			Text: fmt.Sprintf("%s merged %s into %s", actor, f[0], into),
 			Data: branchMergedData{Branch: f[0], BranchTip: tip, Into: into, IntoBefore: u.Old, IntoAfter: u.New,
 				MergeType: mt, Files: capped, FilesTruncated: trunc, Directories: directoriesOf(files)},

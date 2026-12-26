@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -70,6 +71,11 @@ type server struct {
 	webhookBox *secretBox
 	// webhookNets are networks a hook may reach even when they are private (webhook_config.go).
 	webhookNets []*net.IPNet
+	// clock and jitter are replaceable in tests. clientOnce guards the HTTP client used for deliveries.
+	clock      func() time.Time
+	jitter     func(n int64) int64
+	clientOnce sync.Once
+	client     *http.Client
 }
 
 var (
@@ -217,6 +223,9 @@ func (s *server) routes() *gin.Engine {
 	api.PATCH("/repos/:name/webhooks/:id", s.requireAuth(), s.updateWebhook)
 	api.DELETE("/repos/:name/webhooks/:id", s.requireAuth(), s.deleteWebhook)
 	api.POST("/repos/:name/webhooks/:id/rotate-secret", s.requireAuth(), s.rotateWebhookSecret)
+	api.POST("/repos/:name/webhooks/:id/ping", s.requireAuth(), s.pingWebhook)
+	api.GET("/repos/:name/webhooks/:id/deliveries", s.requireAuth(), s.listDeliveries)
+	api.POST("/repos/:name/webhooks/:id/deliveries/:did/redeliver", s.requireAuth(), s.redeliver)
 	api.GET("/repos/:name/raw", s.raw)
 	api.GET("/repos/:name/readme", s.readme)
 	api.GET("/repos/:name/tree", s.tree)

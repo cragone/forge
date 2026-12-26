@@ -38,6 +38,11 @@ type Webhook struct {
 	CreatedByID         uint `gorm:"column:created_by_id;not null"`
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	ConsecutiveFailures int        `gorm:"column:consecutive_failures;not null"`
+	FailingSince        *time.Time `gorm:"column:failing_since"`
+	LastSuccessAt       *time.Time `gorm:"column:last_success_at"`
+	DisabledAt          *time.Time `gorm:"column:disabled_at"`
+	DisabledReason      *string    `gorm:"column:disabled_reason"`
 }
 
 // webhookJSON is the API shape. It never carries a secret.

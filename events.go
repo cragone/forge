@@ -69,6 +69,11 @@ type pendingEvent struct {
 	Type string
 	Text string
 	Data any
+	// Branch is the branch the event is about, for the branches filter ("" for
+	// tags and for events without a branch). Paths lists every changed path,
+	// for the paths filter.
+	Branch string
+	Paths  []string
 }
 
 // repoURL is the clone URL of a repo. Without FORGE_PUBLIC_HOSTNAME it uses
@@ -137,6 +142,9 @@ func (s *server) writeEvents(tx *gorm.DB, repo Repo, dir, actor string, evs []pe
 			"INSERT INTO repo_events (id, repo_id, seq, type, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 			id, repo.ID, seq, ev.Type, string(payload), env.CreatedAt,
 		).Error; err != nil {
+			return err
+		}
+		if err := s.queueDeliveries(tx, repo.ID, ev, env, id); err != nil {
 			return err
 		}
 	}
@@ -262,6 +270,9 @@ func (s *server) eventRetentionLoop() {
 	for {
 		if err := s.pruneEvents(time.Now()); err != nil {
 			slog.Warn("event prune failed", "error", err)
+		}
+		if err := s.pruneDeliveries(time.Now()); err != nil {
+			slog.Warn("delivery prune failed", "error", err)
 		}
 		time.Sleep(24 * time.Hour)
 	}
