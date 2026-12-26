@@ -3,6 +3,10 @@
 // Usage:
 //
 //	forge -create-user alice    # create a user, print their access token once
+//	forge -new-token alice -token-label laptop -token-expires 2027-06-30
+//	forge -list-users           # admin commands: -list-tokens, -revoke-token ID,
+//	                            # -rotate-token ID, -disable-user, -enable-user,
+//	                            # -make-admin, -remove-admin (see admin.go)
 //	forge -addr :8080           # run the server
 //
 // Configuration:
@@ -42,6 +46,18 @@ func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	dataDir := flag.String("data", "./data/repos", "directory for bare git repositories")
 	createUser := flag.String("create-user", "", "create a user with this name, print a token, then exit")
+	var ao adminOptions
+	flag.BoolVar(&ao.ListUsers, "list-users", false, "list users and their state, then exit")
+	flag.StringVar(&ao.Disable, "disable-user", "", "disable a user; their tokens stop working at once, then exit")
+	flag.StringVar(&ao.Enable, "enable-user", "", "re-enable a disabled user, then exit")
+	flag.StringVar(&ao.MakeAdmin, "make-admin", "", "set the admin flag on a user, then exit")
+	flag.StringVar(&ao.RemoveAdmin, "remove-admin", "", "clear the admin flag on a user, then exit")
+	flag.StringVar(&ao.NewToken, "new-token", "", "issue another token for a user, print it once, then exit")
+	flag.StringVar(&ao.TokenLabel, "token-label", "", "label for -new-token")
+	flag.StringVar(&ao.TokenExpires, "token-expires", "", "expiry date YYYY-MM-DD for -new-token (default: never)")
+	flag.StringVar(&ao.ListTokens, "list-tokens", "", "list a user's tokens without secrets, then exit")
+	flag.UintVar(&ao.RevokeToken, "revoke-token", 0, "revoke a token by ID, then exit")
+	flag.UintVar(&ao.RotateToken, "rotate-token", 0, "revoke a token by ID and print its replacement, then exit")
 	flag.Parse()
 
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
@@ -61,6 +77,13 @@ func main() {
 	}
 	if err := migrate(db); err != nil {
 		fatal("apply migrations", err)
+	}
+
+	if ao.any() {
+		if err := runAdmin(db, ao, os.Stdout); err != nil {
+			fatal("admin command", err)
+		}
+		return
 	}
 
 	if *createUser != "" {

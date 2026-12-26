@@ -21,12 +21,25 @@ import (
 	"gorm.io/gorm"
 )
 
-// User is a forge account. Only a hash of the access token is stored.
+// User is a forge account. Its access tokens live in the tokens table.
 type User struct {
-	ID        uint      `gorm:"primaryKey"`
-	Name      string    `gorm:"uniqueIndex;not null"`
-	TokenHash string    `gorm:"uniqueIndex;not null"`
-	CreatedAt time.Time `gorm:"not null"`
+	ID         uint   `gorm:"primaryKey"`
+	Name       string `gorm:"uniqueIndex;not null"`
+	IsAdmin    bool   `gorm:"not null"`
+	DisabledAt *time.Time
+	CreatedAt  time.Time `gorm:"not null"`
+}
+
+// Token is one access token of a user. Only its SHA-256 hash is stored. A
+// token works until it is revoked, expires, or its user is disabled.
+type Token struct {
+	ID        uint       `gorm:"primaryKey"`
+	UserID    uint       `gorm:"not null"`
+	TokenHash string     `gorm:"uniqueIndex;not null"`
+	Label     string     `gorm:"not null"`
+	CreatedAt time.Time  `gorm:"not null"`
+	ExpiresAt *time.Time // nil means no expiry
+	RevokedAt *time.Time
 }
 
 // Repo is a bare git repository stored under reposDir as <name>.git.
@@ -57,21 +70,58 @@ var (
 	refRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 )
 
-// newUser creates a user and returns their one-time access token.
+// newUser creates a user with one token and returns the token, shown once.
 func newUser(db *gorm.DB, name string) (string, error) {
 	if !nameRe.MatchString(name) {
 		return "", errors.New("invalid user name")
 	}
+	var token string
+	err := db.Transaction(func(tx *gorm.DB) error {
+		u := User{Name: name, CreatedAt: time.Now()}
+		if err := tx.Create(&u).Error; err != nil {
+			return err
+		}
+		t, err := issueToken(tx, u.ID, "initial", nil)
+		token = t
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// issueToken makes a random token for the user and stores its hash. The
+// plain token is returned once and never stored.
+func issueToken(db *gorm.DB, userID uint, label string, expires *time.Time) (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
 	token := hex.EncodeToString(buf)
-	u := User{Name: name, TokenHash: hashToken(token), CreatedAt: time.Now()}
-	if err := db.Create(&u).Error; err != nil {
+	t := Token{UserID: userID, TokenHash: hashToken(token), Label: label, CreatedAt: time.Now(), ExpiresAt: expires}
+	if err := db.Create(&t).Error; err != nil {
 		return "", err
 	}
 	return token, nil
+}
+
+// userForToken returns the user behind a plain token. The token must be
+// unrevoked and unexpired, and its user must not be disabled.
+func (s *server) userForToken(token string) (User, bool) {
+	if token == "" {
+		return User{}, false
+	}
+	var u User
+	err := s.db.Model(&User{}).
+		Joins("JOIN tokens ON tokens.user_id = users.id").
+		Where("tokens.token_hash = ? AND tokens.revoked_at IS NULL AND (tokens.expires_at IS NULL OR tokens.expires_at > ?) AND users.disabled_at IS NULL",
+			hashToken(token), time.Now()).
+		First(&u).Error
+	if err != nil {
+		return User{}, false
+	}
+	return u, true
 }
 
 func hashToken(token string) string {
@@ -94,15 +144,7 @@ func requestToken(r *http.Request) string {
 // optionalUser returns the user behind the request's token, if it has a valid
 // one. It never writes a response.
 func (s *server) optionalUser(r *http.Request) (User, bool) {
-	token := requestToken(r)
-	if token == "" {
-		return User{}, false
-	}
-	var u User
-	if err := s.db.Where("token_hash = ?", hashToken(token)).First(&u).Error; err != nil {
-		return User{}, false
-	}
-	return u, true
+	return s.userForToken(requestToken(r))
 }
 
 // authenticate requires a valid token. On failure it writes the response and
@@ -119,8 +161,8 @@ func (s *server) authenticate(c *gin.Context) (User, bool) {
 		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try later"})
 		return User{}, false
 	}
-	var u User
-	if err := s.db.Where("token_hash = ?", hashToken(token)).First(&u).Error; err != nil {
+	u, ok := s.userForToken(token)
+	if !ok {
 		s.tokenFails.fail(ip)
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 		return User{}, false
