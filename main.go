@@ -14,6 +14,10 @@
 //	forge ssh-key add <user> <key-file|-> [--json] | list <user> [--json] | remove <user> <id> [--json]
 //	forge ssh-authorized-keys / forge ssh-git-shell: run by sshd, see ssh_git.go
 //	forge repo list|create|update|delete ...   # remote CLI, see client_repo.go
+//	forge webhook list|create|show|update|delete|ping|rotate-secret|deliveries|redeliver ...
+//	forge webhook verify ...                   # offline signature check; see client_webhook.go
+//	forge events <repo> [--follow] ...         # event feed, see client_webhook.go
+//	forge compare <repo> BASE HEAD             # commits and files between refs
 //	forge hook post-receive                     run by git after a push (see hooks.go), not by users
 //	forge identity link <identity> <user> | unlink <identity> | list [--json]
 //	                                           # admin, server only, see identity.go
