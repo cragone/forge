@@ -8,6 +8,8 @@ import Repo from "./pages/Repo.jsx";
 function route(path) {
   let m = path.match(/^\/r\/([^/]+)\/commits\/?$/);
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "commits", path: "" };
+  m = path.match(/^\/r\/([^/]+)\/board\/?$/);
+  if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "board", path: "" };
   m = path.match(/^\/r\/([^/]+)(?:\/(tree|blob)(?:\/(.+))?)?\/?$/);
   if (m) {
     const view = m[2] || "tree";

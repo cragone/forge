@@ -8,6 +8,8 @@
 //	                            # -rotate-token ID, -disable-user, -enable-user,
 //	                            # -make-admin, -remove-admin (see admin.go)
 //	forge -addr :8080           # run the server
+//	forge board show <repo> [--week YYYY-Www|unscheduled] [--json]   # remote CLI, see client.go
+//	                            # (reads FORGE_URL and FORGE_TOKEN or the config file)
 //
 // Configuration:
 //
@@ -46,6 +48,9 @@ import (
 var migrationFS embed.FS
 
 func main() {
+	if len(os.Args) > 1 && clientCommands[os.Args[1]] {
+		os.Exit(runClient(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	addr := flag.String("addr", ":8080", "listen address")
 	dataDir := flag.String("data", "./data/repos", "directory for bare git repositories")
 	createUser := flag.String("create-user", "", "create a user with this name, print a token, then exit")
