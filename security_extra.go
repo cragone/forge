@@ -79,7 +79,7 @@ func (s *server) listAudit(c *gin.Context) {
 
 // forwardedFromLocalRelay returns the client address a local relay reports in
 // X-Forwarded-For. It is used only when the connection comes from 127.0.0.1,
-// the Super Matrix relay on the box. The relay appends the address it saw, so
+// the edge relay on the box. The relay appends the address it saw, so
 // the last entry is the one used. Anything else falls back to the peer.
 func forwardedFromLocalRelay(r *http.Request, peer string) string {
 	if peer != "127.0.0.1" {

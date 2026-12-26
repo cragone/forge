@@ -24,14 +24,14 @@ func gateServer(t *testing.T, status int) (*server, *atomic.Int32, *httptest.Ser
 			t.Errorf("validate called on %q", r.URL.Path)
 		}
 		// Only the session cookie may be forwarded.
-		if got := r.Header.Get("Cookie"); got != "cr_session=good-token" {
-			t.Errorf("validate got Cookie %q, want only cr_session", got)
+		if got := r.Header.Get("Cookie"); got != "session=good-token" {
+			t.Errorf("validate got Cookie %q, want only session", got)
 		}
 		w.WriteHeader(status)
 	}))
 	t.Cleanup(fake.Close)
 
-	authn, err := newForwardAuth(fake.URL+"/auth/validate", "", []string{"cr_session"})
+	authn, err := newForwardAuth(fake.URL+"/auth/validate", "", []string{"session"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestLoginGateRedirectsWithoutCookie(t *testing.T) {
 
 func TestLoginGateEmptyCookieRedirects(t *testing.T) {
 	s, _, _ := gateServer(t, http.StatusOK)
-	rec := doGet(t, gateEngine(s), "/", "cr_session=")
+	rec := doGet(t, gateEngine(s), "/", "session=")
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302", rec.Code)
 	}
@@ -107,7 +107,7 @@ func TestLoginGateEmptyCookieRedirects(t *testing.T) {
 
 func TestLoginGateValidSessionPasses(t *testing.T) {
 	s, calls, _ := gateServer(t, http.StatusOK)
-	rec := doGet(t, gateEngine(s), "/", "other=1; cr_session=good-token; x=2")
+	rec := doGet(t, gateEngine(s), "/", "other=1; session=good-token; x=2")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -118,7 +118,7 @@ func TestLoginGateValidSessionPasses(t *testing.T) {
 
 func TestLoginGateInvalidSessionRedirects(t *testing.T) {
 	s, _, _ := gateServer(t, http.StatusUnauthorized)
-	rec := doGet(t, gateEngine(s), "/", "cr_session=good-token")
+	rec := doGet(t, gateEngine(s), "/", "session=good-token")
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302", rec.Code)
 	}
@@ -137,7 +137,7 @@ func TestLoginGateFailsClosed(t *testing.T) {
 	for name, status := range cases {
 		t.Run(name, func(t *testing.T) {
 			s, _, _ := gateServer(t, status)
-			rec := doGet(t, gateEngine(s), "/", "cr_session=good-token")
+			rec := doGet(t, gateEngine(s), "/", "session=good-token")
 			if rec.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503 (fail closed)", rec.Code)
 			}
@@ -151,12 +151,12 @@ func TestLoginGateFailsClosed(t *testing.T) {
 func TestLoginGateUnreachableAuthFailsClosed(t *testing.T) {
 	fake := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	fake.Close() // nothing listens here any more
-	authn, err := newForwardAuth(fake.URL+"/auth/validate", "", []string{"cr_session"})
+	authn, err := newForwardAuth(fake.URL+"/auth/validate", "", []string{"session"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &server{authn: authn, publicHostname: testPublicHost}
-	rec := doGet(t, gateEngine(s), "/", "cr_session=good-token")
+	rec := doGet(t, gateEngine(s), "/", "session=good-token")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
 	}
@@ -221,7 +221,7 @@ func TestLoginGateTraversalIsGated(t *testing.T) {
 }
 
 func TestNewForwardAuth(t *testing.T) {
-	cookies := []string{"cr_session"}
+	cookies := []string{"session"}
 	good := []string{"https://auth.example/auth/validate", "http://127.0.0.1:9000/auth/validate"}
 	for _, raw := range good {
 		if _, err := newForwardAuth(raw, "", cookies); err != nil {
