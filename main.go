@@ -11,6 +11,7 @@
 //	forge board show <repo> [--week YYYY-Www|unscheduled] [--json]   # remote CLI, see client.go
 //	                            # (reads FORGE_URL and FORGE_TOKEN or the config file)
 //	forge repo create <name> [--description TEXT] [--private] [--remote NAME] [--json]
+//	forge ssh-key add <user> <key-file|-> [--json] | list <user> [--json] | remove <user> <id> [--json]
 //
 // Configuration:
 //

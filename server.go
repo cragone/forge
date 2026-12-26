@@ -220,6 +220,10 @@ func (s *server) routes() *gin.Engine {
 	api.PATCH("/repos/:name/issues/:number/comments/:id", s.requireAuth(), s.updateComment)
 	api.DELETE("/repos/:name/issues/:number/comments/:id", s.requireAuth(), s.deleteComment)
 
+	api.GET("/users/:name/ssh-keys", s.requireAuth(), s.listSSHKeys)
+	api.POST("/users/:name/ssh-keys", s.requireAuth(), s.addSSHKey)
+	api.DELETE("/users/:name/ssh-keys/:id", s.requireAuth(), s.removeSSHKey)
+
 	// Git over smart HTTP. Access is checked by gitAccess.
 	r.Any("/git/*path", s.gitAccess(), limitGitBody(), gin.WrapH(s.gitHTTP()))
 	return r
