@@ -6,19 +6,18 @@ does not repeat them.
 
 ## Decision
 
-forge runs no jobs. It has no runner, no job queue, no workflow files, no
-secrets for builds, and no isolation layer. forge is the source of events
-and the place results are recorded. Anything that builds, tests or deploys
-runs on machines the user owns.
+forge runs no jobs and has no runner of any kind. forge emits signed webhook
+events about what happens in a repo. Users run their own runners on their own
+machines. A runner reads the webhook feed and runs its own builds, tests and
+deploys there.
 
-- forge emits signed webhook events about what happens in a repo.
-- A user's own runner, on their own machine, receives those events and runs
-  whatever they want: builds, tests, deploys.
-- The runner reports its result back to forge through the status API (see
-  webhooks doc, "Control"). forge only stores and shows that result.
+- forge emits webhook events. That is all forge does for CI.
+- Users run their own runners, on machines they own.
+- A runner reads the webhook feed (signed push to its URL, or `forge events`
+  pulled with its token). Nothing a runner does is sent back to forge.
 
-This is the "bring your own runner" model. It keeps forge out of the CI
-business, and it means no untrusted code runs on the forge host.
+This keeps forge out of the CI business. It also means no untrusted code runs
+on the forge host, and forge has no result-reporting path.
 
 No GitHub Actions format is used anywhere here: no workflow YAML, no `uses:`,
 no `.github/` paths, no matrix or expression language. forge does not define a
@@ -75,21 +74,12 @@ forge events demo --after "$LAST_SEQ" --json
 A runner must be idempotent on `X-Forge-Event-Id`. Duplicate deliveries are
 expected.
 
-## Results and status
+## Runner access
 
-A runner reports each result with the status API from the webhooks design:
-
-`POST /api/repos/:name/statuses/:sha` with `{context, state, url, description}`,
-where `state` is `pending`, `success`, `failure` or `error`. It needs a token
-that can write to the repo. The call emits `status.updated`, so other runners
-and the UI can follow the result.
-
-The status API is its own issue, and it is required before a runner can show
-results on a commit. Until it exists, runners report to their own systems.
-
-The UI shows statuses per commit, next to branches and PRs. The CLI shows
-them with `forge status list REPO SHA [--json]`. This command belongs to the
-status API issue, not to this design.
+A runner reads events only. It needs a forge token that can read the events
+of the repos it serves, passed through an environment variable or a config
+file, never as an argument. The token grants no write access. Open question 1
+covers the exact token type.
 
 ## Security
 
@@ -105,39 +95,34 @@ status API issue, not to this design.
   question 2).
 - Network: the hook target goes through the SSRF rules in the webhooks design.
   A runner on the LAN needs an explicit `FORGE_WEBHOOK_ALLOWED_NETS` entry.
-- Tokens: a runner that reads the pull feed or posts statuses uses a forge
-  token, passed through an environment variable or a config file, never as
+- Tokens: passed through an environment variable or a config file, never as
   an argument.
 
 ## CLI
 
-No `forge run` commands. The CLI surface is the one the webhooks design
-already defines (`forge webhook ...`, `forge events`, `forge compare`), plus
-the status command once the status API exists. Every command has `--json` and
-returns non-zero on failure. CLI parity with the UI applies to each.
+No `forge run` commands and no result commands. The CLI surface is the one the
+webhooks design already defines (`forge webhook ...`, `forge events`,
+`forge compare`). Every command has `--json` and returns non-zero on failure.
+CLI parity with the UI applies to each.
 
 ## Implementation issues
 
 None are opened by this design. The owner decided the scope: forge is
-webhooks-only. Work follows the webhooks plan. The status API and the
-`pull_request.*` and `issue.*` event definitions are the two follow-ups this
-design depends on.
+webhooks-only, with no runner and no result reporting. Work follows the
+webhooks plan. The `pull_request.*` and `issue.*` event definitions are the
+one follow-up this design depends on.
 
 ## Open questions
 
-1. **Runner identity and token scope.** A runner reads the feed and posts
-   statuses. Use an ordinary user token, or a new token type limited to
-   read-events and write-status on named repos?
+1. **Runner token type.** A runner only reads events. Use an ordinary user
+   token, or a new read-only token type limited to the event feed of named
+   repos?
 2. **Pull request event shape.** Which fields go in `pull_request.*` (head and
    base refs, shas, author, draft state, labels)? Is `pull_request.updated`
    fired on each push to the PR branch, or only on a new head sha?
-3. **Status ownership.** Should `status.updated` be the only way to see
-   results, or should forge also show the runner's `url` on the PR page?
-4. **Manual runs.** Is there any forge-side trigger for a rerun? The current
+3. **Manual runs.** Is there any forge-side trigger for a rerun? The current
    design says no. Do owners want a "redeliver" button in the UI that replays
    a push event to one hook?
-5. **Fork and outside PRs.** Does forge flag events from authors who are not
+4. **Fork and outside PRs.** Does forge flag events from authors who are not
    repo members, so a runner can skip them without parsing author rules
    itself?
-6. **Retention of status history.** Statuses per commit: keep forever, or with
-   the 30 day event retention?
