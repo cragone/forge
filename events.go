@@ -38,6 +38,7 @@ var feedEventTypes = map[string]bool{
 	"repo.deleted": true, "member.added": true, "member.removed": true,
 	"pull_request.opened": true, "pull_request.updated": true, "pull_request.closed": true,
 	"pull_request.merged": true, "issue.opened": true, "issue.closed": true,
+	"secret.updated": true, "secret.deleted": true,
 }
 
 type repoRef struct {
@@ -285,6 +286,12 @@ type repoEventData struct {
 }
 
 // memberEventData is the data of member.added and member.removed events.
+// secretEventData is the data of secret.updated and secret.deleted. It names
+// the secret and nothing else: never the value.
+type secretEventData struct {
+	Name string `json:"name"`
+}
+
 type memberEventData struct {
 	User string `json:"user"`
 }

@@ -19,6 +19,7 @@
 //	forge events <repo> [--follow] ...         # event feed, see client_webhook.go
 //	forge embed list|add|remove ...            # runner pages on a repo's Runners tab, see embeds.go
 //	forge compare <repo> BASE HEAD             # commits and files between refs
+//	forge secret list|get|set|delete <repo> [name]   # repo secrets, owner reads values; see client_secret.go
 //	forge hook post-receive                     run by git after a push (see hooks.go), not by users
 //	forge identity link <identity> <user> | unlink <identity> | list [--json]
 //	                                           # admin, server only, see identity.go
@@ -34,7 +35,7 @@
 //	FORGE_AUTH_LOGIN_URL     login page for browsers (default: root of the validate URL's origin)
 //	FORGE_AUTH_IDENTITY_HEADER  validate response header with the stable user id. Browser sign-in
 //	                         needs it, then the id must be linked (forge identity link)
-//	FORGE_WEBHOOK_KEY_FILE   file holding the 32-byte key (base64) that seals webhook secrets.
+//	FORGE_WEBHOOK_KEY_FILE   file holding the 32-byte key (base64) that seals webhook secrets and repo secret values.
 //	                         Without it, webhooks cannot be created.
 //	FORGE_WEBHOOK_ALLOWED_NETS  CIDRs that hooks may reach even when private, e.g. "192.168.10.0/24".
 //	                         Empty allows no private network.

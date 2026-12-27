@@ -63,6 +63,7 @@ Every delivery, feed item and CLI output is this object. Schema:
 | `member.added`, `member.removed` | membership changes | `member.schema.json` |
 | `pull_request.opened`, `.updated`, `.closed`, `.merged` | pull request lifecycle; `.updated` only when the head commit changes | `pull-request.schema.json` |
 | `issue.opened`, `issue.closed` | issue lifecycle (not pull requests) | `issue.schema.json` |
+| `secret.updated`, `secret.deleted` | a repo secret is set or rotated, or deleted (name only, never the value) | `secret-event.schema.json` |
 
 A push that creates a branch emits `push` then `branch.created`, same `seq`
 order, in one transaction. Deleted refs emit `push` (with `deleted: true`)
