@@ -7,7 +7,7 @@ package main
 //	forge embed add <repo> --title TEXT --url https://... [--json]
 //	forge embed remove <repo> <id> [--json]
 //
-// The URL's origin must be on the server's FORGE_EMBED_ORIGINS allow-list. The
+// The URL's origin must be on the server's embed allow-list. The
 // server refuses any other origin and says so. Exit codes: 0 success, 1 failure
 // (server error or network), 2 usage.
 
@@ -103,7 +103,7 @@ func embedList(args []string, stdout io.Writer) error {
 func embedAdd(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("forge embed add", flag.ContinueOnError)
 	title := fs.String("title", "", "title shown above the frame (1 to 120 characters)")
-	rawURL := fs.String("url", "", "https URL to show; its origin must be on FORGE_EMBED_ORIGINS")
+	rawURL := fs.String("url", "", "https URL to show; its origin must be on the server's embed allow-list")
 	asJSON := fs.Bool("json", false, "print the server's JSON")
 	pos, err := parseBoardArgs("forge embed add", fs, args, 1)
 	if err != nil {

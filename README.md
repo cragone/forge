@@ -4,6 +4,44 @@ A self-hosted git server with a JSON API, built on Go, Postgres, and NixOS.
 
 See `nix/module.nix` for deployment.
 
+## Host setup
+
+The NixOS module is the whole host setup. It creates the forge user, the
+Postgres role and database, the systemd units, the webhook key, and the
+optional SSH and backup services. A host config only imports the module and
+sets options:
+
+```nix
+# In the host's flake, with forge as an input:
+#   inputs.forge.url = "git+https://git.example.com/forge.git";
+{ inputs, ... }:
+{
+  imports = [ inputs.forge.nixosModules.default ];
+
+  services.forge = {
+    enable = true;
+    publicHostname = "git.example.com";
+    backup.enable = true;
+    ssh.enable = true;
+  };
+}
+```
+
+Options that matter most:
+
+- `publicHostname`, `authValidateURL`, `authCookies`, `authLoginURL`,
+  `authIdentityHeader`: see the sections below.
+- `webhookKeyFile` (default `/var/lib/forge/webhook.key`): the file that seals
+  webhook signing secrets. Its path is exported as `FORGE_WEBHOOK_KEY_FILE`.
+- `webhookKeyGenerate` (default `true`): when the file is missing, the module
+  creates it once, before forge starts. It holds 32 random bytes, base64
+  encoded, is owned by the forge user, and has mode 0400. The key is written
+  to the file only and never printed. An existing file is never changed. With
+  `false`, the file must already exist, or forge fails to start.
+
+Back up the webhook key file with the database. Without it, the stored webhook
+secrets cannot be opened.
+
 ## Operations
 
 - `GET /healthz` returns `200 {"status":"ok"}` when the database answers a
@@ -122,10 +160,24 @@ A repo can list external pages, such as a CI runner's run list, on its
 Runners tab. Each one is shown in an iframe. forge only stores the title and
 the URL. It never fetches the page, calls it, or receives anything from it.
 
-- The server's `FORGE_EMBED_ORIGINS` is a comma-separated list of https origins
-  (for example `https://runner.example.com`). It is empty by default, which
-  turns embeds off. An embed URL must be https and its origin must be on this
-  list. Any other origin is refused.
+- The embed allow-list is a database table, not an environment variable. It
+  starts empty, which turns embeds off. An embed URL must be https and its
+  origin must be on the list. Any other origin is refused when the embed is
+  created. The UI's Content-Security-Policy `frame-src` is built from the same
+  list. A change takes effect within about 10 seconds, with no restart.
+- Manage the list on the server, as the forge user, with the admin commands.
+  They take no HTTP API and no token, and they work like the other admin flags:
+
+  ```sh
+  forge -embed-origin-add https://runner.example.com [--json]
+  forge -embed-origin-remove https://runner.example.com [--json]
+  forge -embed-origin-list [--json]
+  ```
+
+  Each exits 0 on success, 1 on failure (for example a duplicate add, or an
+  origin that is not on the list), and 2 on bad flags. With `--json`, the
+  answer is a JSON object or array on stdout, and a failure is `{"error": "..."}`.
+  An origin is a bare https origin: no path, query, or user info.
 - The owner adds and removes embeds. Anyone who can read the repo can list them.
   - `GET /api/repos/:name/embeds`
   - `POST /api/repos/:name/embeds` with `{"title": "...", "url": "https://..."}` (owner only)

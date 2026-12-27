@@ -63,7 +63,7 @@ func TestEmbedAddJSONAndRefused(t *testing.T) {
 		t.Fatalf("json add: exit %d, out %q", code, out)
 	}
 
-	refused := membersAPI(t, http.StatusBadRequest, `{"error":"origin https://evil.example.com is not on the server's FORGE_EMBED_ORIGINS allow-list"}`, &got)
+	refused := membersAPI(t, http.StatusBadRequest, `{"error":"origin https://evil.example.com is not on the server's embed allow-list"}`, &got)
 	defer refused.Close()
 	useAPI(t, refused)
 	code, _, errOut := runEmbedCLI("add", "demo", "--title", "x", "--url", "https://evil.example.com/")

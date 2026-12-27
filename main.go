@@ -38,9 +38,15 @@
 //	                         Without it, webhooks cannot be created.
 //	FORGE_WEBHOOK_ALLOWED_NETS  CIDRs that hooks may reach even when private, e.g. "192.168.10.0/24".
 //	                         Empty allows no private network.
-//	FORGE_EMBED_ORIGINS      comma-separated https origins that repo embeds may use, e.g.
-//	                         "https://runner.example.com". Empty (the default) turns embeds off.
 //	-data                    directory holding the bare git repositories (default ./data/repos)
+//
+// The embed allow-list is not configured by environment. It is a database
+// table, managed on the server with these admin commands (exit 0 on success,
+// 1 on failure, 2 on bad flags; --json prints the answer as JSON):
+//
+//	forge -embed-origin-add https://runner.example.com [--json]
+//	forge -embed-origin-remove https://runner.example.com [--json]
+//	forge -embed-origin-list [--json]
 //
 // With the login gate on, everything but /healthz needs either a login session
 // (browsers) or a forge token (Bearer for the API, or the password for git over
@@ -99,6 +105,10 @@ func main() {
 	flag.StringVar(&ao.ListTokens, "list-tokens", "", "list a user's tokens without secrets, then exit")
 	flag.UintVar(&ao.RevokeToken, "revoke-token", 0, "revoke a token by ID, then exit")
 	flag.UintVar(&ao.RotateToken, "rotate-token", 0, "revoke a token by ID and print its replacement, then exit")
+	flag.StringVar(&ao.EmbedOriginAdd, "embed-origin-add", "", "add an https origin to the embed allow-list, then exit")
+	flag.StringVar(&ao.EmbedOriginRemove, "embed-origin-remove", "", "remove an origin from the embed allow-list, then exit")
+	flag.BoolVar(&ao.EmbedOriginList, "embed-origin-list", false, "list the embed allow-list, then exit")
+	flag.BoolVar(&ao.JSON, "json", false, "with the embed-origin commands: print the answer as JSON")
 	flag.Parse()
 
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
@@ -121,6 +131,14 @@ func main() {
 	}
 	if err := migrate(db); err != nil {
 		fatal("apply migrations", err)
+	}
+
+	if ao.anyEmbedOrigin() {
+		if ao.any() || *createUser != "" {
+			fmt.Fprintln(os.Stderr, "give one admin command at a time")
+			os.Exit(exitUsage)
+		}
+		os.Exit(runEmbedOriginAdmin(db, ao, os.Stdout, os.Stderr))
 	}
 
 	if ao.any() {
@@ -152,11 +170,6 @@ func main() {
 		fatal("webhook allow-list", err)
 	}
 	s.webhookNets = nets
-	embedOrigins, err := parseEmbedOrigins(os.Getenv("FORGE_EMBED_ORIGINS"))
-	if err != nil {
-		fatal("embed allow-list", err)
-	}
-	s.embedOrigins = embedOrigins
 	go s.auditRetentionLoop()
 	go s.eventRetentionLoop()
 	go s.deliveryLoop()

@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
@@ -16,16 +17,28 @@ import (
 //go:embed all:web/dist
 var webDist embed.FS
 
-// uiCSPFor builds the UI's policy. frame-src lists the embed origins (from
-// FORGE_EMBED_ORIGINS) so the Runners tab can iframe them. With no origins the
-// policy is the same as before. frame-ancestors stays 'none': no page of
-// forge can be framed.
+// uiCSPFor builds the UI's policy. frame-src lists the embed origins (from the
+// embed_origins table) so the Runners tab can iframe them. With no origins the
+// policy has no frame-src. frame-ancestors stays 'none': no page of forge can
+// be framed.
 func uiCSPFor(embedOrigins []string) string {
 	frameSrc := ""
 	if len(embedOrigins) > 0 {
 		frameSrc = " frame-src 'self' " + strings.Join(embedOrigins, " ") + ";"
 	}
 	return "default-src 'self';" + frameSrc + " img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+}
+
+// uiCSP is the policy for one response, built from the database allow-list
+// (cached briefly, see embedOriginCacheTTL). If the database cannot be read,
+// the policy has no frame-src, so nothing extra is framed.
+func (s *server) uiCSP() string {
+	origins, err := s.cspEmbedOrigins()
+	if err != nil {
+		slog.Warn("embed allow-list unavailable for CSP", "error", err)
+		origins = nil
+	}
+	return uiCSPFor(origins)
 }
 
 // serveUI serves the built UI for paths that no API or git route claims.
@@ -37,7 +50,6 @@ func (s *server) serveUI() gin.HandlerFunc {
 	if err != nil {
 		panic(err)
 	}
-	csp := uiCSPFor(s.embedOrigins)
 	return func(c *gin.Context) {
 		p := c.Request.URL.Path
 		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/git/") || p == "/api" || p == "/git" {
@@ -57,7 +69,7 @@ func (s *server) serveUI() gin.HandlerFunc {
 			name = "index.html"
 		}
 		h := c.Writer.Header()
-		h.Set("Content-Security-Policy", csp)
+		h.Set("Content-Security-Policy", s.uiCSP())
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
