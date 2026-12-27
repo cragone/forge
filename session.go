@@ -165,20 +165,35 @@ func (s *server) requireSession() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ws, u, ok := s.sessionFor(c.Request)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "not signed in"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "not signed in"})
 			return
 		}
 		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
 			cookie, _ := c.Request.Cookie(sessionCookie)
 			given := c.GetHeader(csrfHeader)
 			if !s.sameOrigin(c.Request) || given == "" || !hmac.Equal([]byte(given), []byte(csrfToken(cookie.Value))) {
-				c.JSON(http.StatusForbidden, gin.H{"error": "CSRF check failed"})
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "CSRF check failed"})
 				return
 			}
 		}
 		c.Set("user", u)
 		c.Set("session", ws)
 		c.Next()
+	}
+}
+
+// requireUser accepts either a browser session (cookie, with the CSRF check of
+// requireSession) or a forge token (requireAuth). Use it on routes that the UI
+// and the CLI both call.
+func (s *server) requireUser() gin.HandlerFunc {
+	session := s.requireSession()
+	token := s.requireAuth()
+	return func(c *gin.Context) {
+		if _, _, ok := s.sessionFor(c.Request); ok {
+			session(c)
+			return
+		}
+		token(c)
 	}
 }
 

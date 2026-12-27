@@ -112,13 +112,22 @@ func clientAddr(r *http.Request) string {
 // AuditEvent is one entry in the audit log. Actor is a user name, never a
 // token or an email address.
 type AuditEvent struct {
-	ID     uint      `gorm:"primaryKey"`
-	At     time.Time `gorm:"not null"`
-	Event  string    `gorm:"not null"`
-	Actor  string    `gorm:"not null"`
-	Repo   string    `gorm:"not null"`
-	Status int       `gorm:"not null"`
-	IP     string    `gorm:"not null"`
+	ID    uint      `gorm:"primaryKey"`
+	At    time.Time `gorm:"not null"`
+	Event string    `gorm:"not null"`
+	Actor string    `gorm:"not null"`
+	Repo  string    `gorm:"not null"`
+	// Subject names what the action was on (a secret name). It never holds a secret value.
+	Subject string `gorm:"not null;default:''"`
+	Status  int    `gorm:"not null"`
+	IP      string `gorm:"not null"`
+}
+
+// auditStrict records an event and returns the write error. Use it where the
+// action must not happen unlogged, such as reading a secret value.
+func (s *server) auditStrict(ev AuditEvent) error {
+	ev.At = time.Now()
+	return s.db.Create(&ev).Error
 }
 
 // audit records an event. A failed write is logged and does not undo the

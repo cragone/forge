@@ -41,6 +41,8 @@ function route(path) {
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "board", path: "" };
   m = path.match(/^\/r\/([^/]+)\/pulls\/?$/);
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "pulls", path: "" };
+  m = path.match(/^\/r\/([^/]+)\/secrets\/?$/);
+  if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "secrets", path: "" };
   m = path.match(/^\/r\/([^/]+)\/pulls\/(\d+)\/?$/);
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "pull", path: m[2] };
   m = path.match(/^\/r\/([^/]+)\/runners\/?$/);
@@ -69,7 +71,7 @@ export default function App() {
       </header>
       <main className="max-w-5xl mx-auto p-4">
         {r.page === "list" && <RepoList />}
-        {r.page === "repo" && <Repo name={r.name} view={r.view} path={r.path} />}
+        {r.page === "repo" && <Repo name={r.name} view={r.view} path={r.path} session={session} />}
         {r.page === "login" && <Login onSignedIn={refresh} />}
       </main>
     </div>

@@ -19,6 +19,7 @@ func TestPayloadShapeMatchesSchemas(t *testing.T) {
 		"branch-merged.schema.json": branchMergedData{},
 		"repo-event.schema.json":    repoEventData{},
 		"member.schema.json":        memberEventData{},
+		"secret-event.schema.json":  secretEventData{},
 		"pull-request.schema.json":  pullEventData{},
 		"issue.schema.json":         issueEventData{},
 		"envelope.schema.json":      eventEnvelope{},
