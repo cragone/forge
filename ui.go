@@ -16,9 +16,17 @@ import (
 //go:embed all:web/dist
 var webDist embed.FS
 
-// uiSecurityHeaders apply to every UI response. The UI loads only its own
-// scripts and styles, and no page may be framed.
-const uiCSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+// uiCSPFor builds the UI's policy. frame-src lists the embed origins (from
+// FORGE_EMBED_ORIGINS) so the Runners tab can iframe them. With no origins the
+// policy is the same as before. frame-ancestors stays 'none': no page of
+// forge can be framed.
+func uiCSPFor(embedOrigins []string) string {
+	frameSrc := ""
+	if len(embedOrigins) > 0 {
+		frameSrc = " frame-src 'self' " + strings.Join(embedOrigins, " ") + ";"
+	}
+	return "default-src 'self';" + frameSrc + " img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+}
 
 // serveUI serves the built UI for paths that no API or git route claims.
 // Existing files are served as they are. Any other path gets index.html, so
@@ -29,6 +37,7 @@ func (s *server) serveUI() gin.HandlerFunc {
 	if err != nil {
 		panic(err)
 	}
+	csp := uiCSPFor(s.embedOrigins)
 	return func(c *gin.Context) {
 		p := c.Request.URL.Path
 		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/git/") || p == "/api" || p == "/git" {
@@ -48,7 +57,7 @@ func (s *server) serveUI() gin.HandlerFunc {
 			name = "index.html"
 		}
 		h := c.Writer.Header()
-		h.Set("Content-Security-Policy", uiCSP)
+		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")

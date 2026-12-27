@@ -43,6 +43,8 @@ function route(path) {
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "pulls", path: "" };
   m = path.match(/^\/r\/([^/]+)\/pulls\/(\d+)\/?$/);
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "pull", path: m[2] };
+  m = path.match(/^\/r\/([^/]+)\/runners\/?$/);
+  if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "runners", path: "" };
   m = path.match(/^\/r\/([^/]+)(?:\/(tree|blob)(?:\/(.+))?)?\/?$/);
   if (m) {
     const view = m[2] || "tree";

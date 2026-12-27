@@ -71,6 +71,9 @@ type server struct {
 	webhookBox *secretBox
 	// webhookNets are networks a hook may reach even when they are private (webhook_config.go).
 	webhookNets []*net.IPNet
+	// embedOrigins are the origins a repo embed may use, from FORGE_EMBED_ORIGINS (embeds.go).
+	// Empty means embedding is off.
+	embedOrigins []string
 	// clock and jitter are replaceable in tests. clientOnce guards the HTTP client used for deliveries.
 	clock      func() time.Time
 	jitter     func(n int64) int64
@@ -226,6 +229,9 @@ func (s *server) routes() *gin.Engine {
 	api.POST("/repos/:name/webhooks/:id/ping", s.requireAuth(), s.pingWebhook)
 	api.GET("/repos/:name/webhooks/:id/deliveries", s.requireAuth(), s.listDeliveries)
 	api.POST("/repos/:name/webhooks/:id/deliveries/:did/redeliver", s.requireAuth(), s.redeliver)
+	api.GET("/repos/:name/embeds", s.listEmbeds)
+	api.POST("/repos/:name/embeds", s.requireAuth(), s.addEmbed)
+	api.DELETE("/repos/:name/embeds/:id", s.requireAuth(), s.removeEmbed)
 	api.GET("/repos/:name/raw", s.raw)
 	api.GET("/repos/:name/readme", s.readme)
 	api.GET("/repos/:name/tree", s.tree)

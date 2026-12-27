@@ -116,6 +116,31 @@ The repo owner can always push. The owner can give other users push access:
 Members can push over git HTTP and cannot change membership. Anyone else who
 pushes gets `403`. Clone and fetch stay anonymous.
 
+## Runner embeds
+
+A repo can list external pages, such as a CI runner's run list, on its
+Runners tab. Each one is shown in an iframe. forge only stores the title and
+the URL. It never fetches the page, calls it, or receives anything from it.
+
+- The server's `FORGE_EMBED_ORIGINS` is a comma-separated list of https origins
+  (for example `https://runner.example.com`). It is empty by default, which
+  turns embeds off. An embed URL must be https and its origin must be on this
+  list. Any other origin is refused.
+- The owner adds and removes embeds. Anyone who can read the repo can list them.
+  - `GET /api/repos/:name/embeds`
+  - `POST /api/repos/:name/embeds` with `{"title": "...", "url": "https://..."}` (owner only)
+  - `DELETE /api/repos/:name/embeds/:id` (owner only)
+- CLI: `forge embed list|add|remove` (see `forge embed` in `main.go`).
+
+The frame uses `sandbox="allow-scripts allow-same-origin"`. The page is
+cross-origin to forge, so `allow-same-origin` only gives it its own origin
+back, with its own cookies and storage. Forms, popups and top navigation are
+not allowed.
+
+The page's own server decides whether it may be framed. It must allow forge's
+origin, for example with `frame-ancestors https://git.example.com` in its
+Content-Security-Policy. forge cannot set headers on another server.
+
 ## Identity and palette
 
 forge's mark is a hammer striking an anvil, drawn in ASCII for the CLI banner
