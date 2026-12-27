@@ -51,6 +51,31 @@ let
     AcceptEnv GIT_PROTOCOL
   '';
 
+  # Creates the webhook sealing key once. The key is 32 random bytes, base64
+  # encoded, in a file owned by the forge user and readable by it alone. An
+  # existing file is never touched, and nothing is printed: the key only ever
+  # goes to the file.
+  webhookKeyScript = pkgs.writeShellApplication {
+    name = "forge-webhook-key";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      key=${lib.escapeShellArg cfg.webhookKeyFile}
+      if [ -e "$key" ]; then
+        exit 0
+      fi
+      dir="$(dirname "$key")"
+      if [ ! -d "$dir" ]; then
+        install -d -m 0750 -o forge -g forge "$dir"
+      fi
+      umask 077
+      tmp="$key.tmp"
+      head -c 32 /dev/urandom | base64 -w0 > "$tmp"
+      chown forge:forge "$tmp"
+      chmod 0400 "$tmp"
+      mv -f "$tmp" "$key"
+    '';
+  };
+
   backupScript = pkgs.writeShellApplication {
     name = "forge-backup";
     runtimeInputs = [
@@ -216,6 +241,30 @@ in
       example = "X-Auth-User-Id";
       description = "Response header of authValidateURL that carries the provider's stable user id. Browser sign-in needs it, and the id must then be linked with `forge identity link`. Null reads no identity, so browsers cannot open a session.";
     };
+
+    webhookKeyFile = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/forge/webhook.key";
+      example = "/var/lib/forge/keys/webhook.key";
+      description = ''
+        File holding the 32-byte key (base64) that seals webhook signing
+        secrets. Exported as FORGE_WEBHOOK_KEY_FILE. Must be an absolute path
+        outside the Nix store, because the store is world-readable. Keep it
+        owned by the forge user with mode 0400.
+      '';
+    };
+
+    webhookKeyGenerate = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Create webhookKeyFile once, on the first start, when it does not exist:
+        32 random bytes, base64 encoded, owned by the forge user, mode 0400.
+        The key is written to the file only and never printed. An existing
+        file is never changed. With false, the file must already exist, or
+        forge fails to start.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -233,6 +282,10 @@ in
       {
         assertion = cfg.authValidateURL == null || cfg.authCookies != [ ];
         message = "services.forge.authCookies must name at least one cookie when services.forge.authValidateURL is set.";
+      }
+      {
+        assertion = lib.hasPrefix "/" cfg.webhookKeyFile && !lib.hasPrefix "/nix/store/" cfg.webhookKeyFile;
+        message = "services.forge.webhookKeyFile must be an absolute path outside /nix/store.";
       }
     ];
 
@@ -292,19 +345,34 @@ in
     ] ++ lib.optional cfg.backup.enable
       "d ${cfg.backup.directory} 0750 forge forge -";
 
+    # Creates the webhook key before forge starts (see webhookKeyScript). It
+    # runs as root so it can hand the file to the forge user.
+    systemd.services.forge-webhook-key = lib.mkIf cfg.webhookKeyGenerate {
+      description = "forge webhook key (created once, if missing)";
+      before = [ "forge.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${webhookKeyScript}/bin/forge-webhook-key";
+      };
+    };
+
     systemd.services.forge = {
       description = "forge git server";
       wantedBy = [ "multi-user.target" ];
       # postgresql-setup creates the forge role and database, so start after it.
-      after = [ "network-online.target" "postgresql.service" "postgresql-setup.service" ];
+      after = [ "network-online.target" "postgresql.service" "postgresql-setup.service" ]
+        ++ lib.optional cfg.webhookKeyGenerate "forge-webhook-key.service";
       wants = [ "network-online.target" ];
-      requires = [ "postgresql.service" ];
+      requires = [ "postgresql.service" ]
+        ++ lib.optional cfg.webhookKeyGenerate "forge-webhook-key.service";
 
       # git is shelled out to for repo creation and browsing.
       path = [ pkgs.git ];
 
       environment = {
         FORGE_DSN = forgeDsn;
+        FORGE_WEBHOOK_KEY_FILE = cfg.webhookKeyFile;
       } // lib.optionalAttrs (cfg.publicHostname != null) {
         FORGE_PUBLIC_HOSTNAME = cfg.publicHostname;
       } // lib.optionalAttrs (cfg.authValidateURL != null) {

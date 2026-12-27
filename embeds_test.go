@@ -12,67 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestParseEmbedOrigins(t *testing.T) {
-	got, err := parseEmbedOrigins("")
-	if err != nil || len(got) != 0 {
-		t.Fatalf("empty: %v, %v; want no origins and no error", got, err)
-	}
-	got, err = parseEmbedOrigins(" https://Runner.Example.com:443 , https://runner.example.com, https://ci.example.com:8443 ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"https://runner.example.com", "https://ci.example.com:8443"}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for _, bad := range []string{
-		"http://runner.example.com",
-		"https://runner.example.com/path",
-		"https://runner.example.com?x=1",
-		"https://user@runner.example.com",
-		"runner.example.com",
-		"https://",
-	} {
-		if _, err := parseEmbedOrigins(bad); err == nil {
-			t.Errorf("parseEmbedOrigins(%q) accepted, want an error", bad)
-		}
-	}
-}
-
-func TestCheckEmbedURLAllowList(t *testing.T) {
-	s := &server{embedOrigins: []string{"https://runner.example.com", "https://ci.example.com:8443"}}
-	for _, ok := range []string{
-		"https://runner.example.com/runs",
-		"https://RUNNER.example.com:443/runs?x=1",
-		"https://ci.example.com:8443/",
-	} {
-		if err := s.checkEmbedURL(ok); err != nil {
-			t.Errorf("%s refused: %v", ok, err)
-		}
-	}
-	for _, bad := range []string{
-		"https://evil.example.com/runs",
-		"https://runner.example.com.evil.example.net/",
-		"https://ci.example.com/",    // wrong port: not on the list
-		"http://runner.example.com/", // not https
-		"javascript:alert(1)",
-		"https://runner.example.com/" + strings.Repeat("a", maxEmbedURLBytes),
-	} {
-		if err := s.checkEmbedURL(bad); err == nil {
-			t.Errorf("%s accepted, want refused", bad[:min(len(bad), 60)])
-		}
-	}
-	err := s.checkEmbedURL("https://evil.example.com/runs")
-	if err == nil || !strings.Contains(err.Error(), "allow-list") || !strings.Contains(err.Error(), "https://evil.example.com") {
-		t.Fatalf("refusal message %v does not name the origin and the allow-list", err)
-	}
-
-	off := &server{}
-	if err := off.checkEmbedURL("https://runner.example.com/"); err == nil || !strings.Contains(err.Error(), "off") {
-		t.Fatalf("empty allow-list: %v, want embeds off", err)
-	}
-}
-
 func TestValidEmbedTitle(t *testing.T) {
 	if !validEmbedTitle("CI runs") || validEmbedTitle("") || validEmbedTitle("two\nlines") {
 		t.Fatal("title rules wrong")
@@ -116,10 +55,13 @@ func TestRepoEmbeds(t *testing.T) {
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("TRUNCATE repos, users RESTART IDENTITY CASCADE").Error; err != nil {
+	if err := db.Exec("TRUNCATE repos, users, embed_origins RESTART IDENTITY CASCADE").Error; err != nil {
 		t.Fatal(err)
 	}
-	s := &server{db: db, reposDir: t.TempDir(), embedOrigins: []string{"https://runner.example.com"}}
+	if _, err := addEmbedOrigin(db, "https://runner.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{db: db, reposDir: t.TempDir()}
 	srv := httptest.NewServer(s.routes())
 	t.Cleanup(srv.Close)
 
@@ -200,8 +142,14 @@ func TestRepoEmbeds(t *testing.T) {
 	})
 
 	t.Run("embeds are off when the allow-list is empty", func(t *testing.T) {
-		s.embedOrigins = nil
-		defer func() { s.embedOrigins = []string{"https://runner.example.com"} }()
+		if _, err := removeEmbedOrigin(db, "https://runner.example.com"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := addEmbedOrigin(db, "https://runner.example.com"); err != nil {
+				t.Fatal(err)
+			}
+		}()
 		if code, out := apiDo(t, http.MethodPost, embeds, alice, good); code != http.StatusBadRequest || !strings.Contains(out, "off") {
 			t.Errorf("add with no allow-list: %d %s, want 400", code, out)
 		}

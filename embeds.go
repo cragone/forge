@@ -3,8 +3,10 @@ package main
 // Repo embeds: external pages (for example a CI runner's run list) that the
 // repo's Runners tab shows in an iframe. Forge stores the title and URL only.
 // It never fetches the page, never calls it, and never receives anything from
-// it. The origin of each URL must be on the server's allow-list
-// (FORGE_EMBED_ORIGINS), which is empty by default, so embedding is off.
+// it. The origin of each URL must be on the server's allow-list, which is a
+// database table (embed_origins) managed with `forge -embed-origin-add`,
+// `-embed-origin-remove` and `-embed-origin-list`. The list starts empty, so
+// embedding is off until an origin is added.
 //
 //	GET    /api/repos/:name/embeds            anyone who can read the repo
 //	POST   /api/repos/:name/embeds            owner only: {"title": "...", "url": "https://..."}
@@ -16,11 +18,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const (
@@ -38,28 +42,111 @@ type RepoEmbed struct {
 	CreatedAt time.Time `gorm:"not null" json:"created_at"`
 }
 
-// parseEmbedOrigins reads FORGE_EMBED_ORIGINS: a comma-separated list of
-// origins such as "https://runner.example.com". Each entry must be a bare
-// https origin (no path, query, fragment or user info). Empty input gives an
-// empty list. The result is normalized and de-duplicated.
-func parseEmbedOrigins(raw string) ([]string, error) {
-	var out []string
-	seen := map[string]bool{}
-	for _, part := range strings.Split(raw, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		origin, err := normalizeOrigin(part)
-		if err != nil {
-			return nil, errors.New("FORGE_EMBED_ORIGINS entry " + strconv.Quote(part) + ": " + err.Error())
-		}
-		if !seen[origin] {
-			seen[origin] = true
-			out = append(out, origin)
+// EmbedOrigin is one origin on the server's embed allow-list (table embed_origins).
+type EmbedOrigin struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Origin    string    `gorm:"not null;uniqueIndex" json:"origin"`
+	CreatedAt time.Time `gorm:"not null" json:"created_at"`
+}
+
+// TableName pins the table the migration creates.
+func (EmbedOrigin) TableName() string { return "embed_origins" }
+
+// embedOriginCacheTTL bounds how old the frame-src list in the UI's CSP can be.
+// The admin commands run in their own process, so the server sees a change
+// when its cached copy expires. No restart is needed.
+const embedOriginCacheTTL = 10 * time.Second
+
+// embedOriginCache holds the allow-list the UI's CSP is built from. The zero
+// value is empty and expired.
+type embedOriginCache struct {
+	mu      sync.Mutex
+	origins []string
+	loaded  time.Time
+}
+
+// cspEmbedOrigins returns the allow-list for frame-src, read from the database
+// and cached for embedOriginCacheTTL.
+func (s *server) cspEmbedOrigins() ([]string, error) {
+	c := &s.originCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.loaded.IsZero() && time.Since(c.loaded) < embedOriginCacheTTL {
+		return c.origins, nil
+	}
+	var rows []EmbedOrigin
+	if err := s.db.Order("origin").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	origins := make([]string, 0, len(rows))
+	for _, r := range rows {
+		origins = append(origins, r.Origin)
+	}
+	c.origins, c.loaded = origins, time.Now()
+	return origins, nil
+}
+
+// embedRefusal says why origin may not be embedded, or "" if it may. It reads
+// the database directly, never the cache, so a refusal is always current.
+func (s *server) embedRefusal(origin string) (string, error) {
+	var rows []EmbedOrigin
+	if err := s.db.Order("origin").Find(&rows).Error; err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "embeds are off: the server has no embed origins (forge -embed-origin-add)", nil
+	}
+	for _, r := range rows {
+		if r.Origin == origin {
+			return "", nil
 		}
 	}
-	return out, nil
+	return "origin " + origin + " is not on the server's embed allow-list", nil
+}
+
+// addEmbedOrigin validates raw as a bare https origin and adds it to the
+// allow-list. An origin already on the list is an error.
+func addEmbedOrigin(db *gorm.DB, raw string) (EmbedOrigin, error) {
+	origin, err := normalizeOrigin(strings.TrimSpace(raw))
+	if err != nil {
+		return EmbedOrigin{}, errors.New("invalid embed origin " + strconv.Quote(raw) + ": " + err.Error())
+	}
+	row := EmbedOrigin{Origin: origin, CreatedAt: time.Now()}
+	if err := db.Create(&row).Error; err != nil {
+		var n int64
+		if db.Model(&EmbedOrigin{}).Where("origin = ?", origin).Count(&n).Error == nil && n > 0 {
+			return EmbedOrigin{}, errors.New(origin + " is already on the embed allow-list")
+		}
+		return EmbedOrigin{}, err
+	}
+	return row, nil
+}
+
+// removeEmbedOrigin deletes raw's origin from the allow-list. An origin not on
+// the list is an error. Embeds already listed on repos keep their URLs, but
+// new embeds for that origin are refused.
+func removeEmbedOrigin(db *gorm.DB, raw string) (string, error) {
+	origin, err := normalizeOrigin(strings.TrimSpace(raw))
+	if err != nil {
+		return "", errors.New("invalid embed origin " + strconv.Quote(raw) + ": " + err.Error())
+	}
+	res := db.Where("origin = ?", origin).Delete(&EmbedOrigin{})
+	if res.Error != nil {
+		return "", res.Error
+	}
+	if res.RowsAffected == 0 {
+		return "", errors.New(origin + " is not on the embed allow-list")
+	}
+	return origin, nil
+}
+
+// listEmbedOrigins returns the allow-list, sorted by origin.
+func listEmbedOrigins(db *gorm.DB) ([]EmbedOrigin, error) {
+	rows := []EmbedOrigin{}
+	if err := db.Order("origin").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // normalizeOrigin accepts a bare https origin and returns it normalized.
@@ -87,16 +174,6 @@ func urlOrigin(u *url.URL) (string, error) {
 	return "https://" + host, nil
 }
 
-// embedOriginAllowed reports whether origin is on the server's allow-list.
-func (s *server) embedOriginAllowed(origin string) bool {
-	for _, o := range s.embedOrigins {
-		if o == origin {
-			return true
-		}
-	}
-	return false
-}
-
 // validEmbedTitle accepts 1 to maxEmbedTitleRunes characters with no control
 // characters.
 func validEmbedTitle(t string) bool {
@@ -112,34 +189,28 @@ func validEmbedTitle(t string) bool {
 	return true
 }
 
-// checkEmbedURL returns a user-facing error if raw cannot be embedded: it must
-// be an https URL whose origin is on the allow-list. An empty allow-list means
-// embedding is off.
-func (s *server) checkEmbedURL(raw string) error {
+// embedURLOrigin returns the origin of raw if raw is shaped like an embed URL:
+// an https URL with no user info, at most maxEmbedURLBytes long. It does not
+// check the allow-list; addEmbed does that against the database.
+func embedURLOrigin(raw string) (string, error) {
 	if len(raw) > maxEmbedURLBytes {
-		return errors.New("url is too long")
+		return "", errors.New("url is too long")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return errors.New("url is not valid")
+		return "", errors.New("url is not valid")
 	}
 	if u.Scheme != "https" {
-		return errors.New("embed url must be https")
+		return "", errors.New("embed url must be https")
 	}
 	if u.User != nil {
-		return errors.New("embed url must not carry user info")
+		return "", errors.New("embed url must not carry user info")
 	}
 	origin, err := urlOrigin(u)
 	if err != nil {
-		return errors.New("embed url is not valid: " + err.Error())
+		return "", errors.New("embed url is not valid: " + err.Error())
 	}
-	if len(s.embedOrigins) == 0 {
-		return errors.New("embeds are off: the server has no FORGE_EMBED_ORIGINS")
-	}
-	if !s.embedOriginAllowed(origin) {
-		return errors.New("origin " + origin + " is not on the server's FORGE_EMBED_ORIGINS allow-list")
-	}
-	return nil
+	return origin, nil
 }
 
 // embedReadableRepo loads the repo and checks the caller may read it. A repo
@@ -211,8 +282,18 @@ func (s *server) addEmbed(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "title must be 1 to 120 characters on one line"})
 		return
 	}
-	if err := s.checkEmbedURL(in.URL); err != nil {
+	origin, err := embedURLOrigin(in.URL)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	refusal, err := s.embedRefusal(origin)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not check the embed allow-list"})
+		return
+	}
+	if refusal != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": refusal})
 		return
 	}
 	var n int64

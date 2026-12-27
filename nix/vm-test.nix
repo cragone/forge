@@ -16,6 +16,9 @@
       authValidateURL = "https://auth.example.test/auth/validate";
       authCookies = [ "session" ];
       ssh.enable = true;
+      # A key path outside dataDir, so the module must create its directory.
+      # webhookKeyGenerate keeps its default (true).
+      webhookKeyFile = "/var/lib/forge-keys/webhook.key";
     };
 
     environment.systemPackages = [
@@ -138,5 +141,46 @@
         with subtest("a disabled user loses access at once"):
             server.succeed(f"runuser -u forge -- env FORGE_DSN='{dsn}' forge -disable-user bob")
             server.fail(f"{bob} git clone -q {url} /root/bob-after-disable")
+
+    with subtest("webhook key: generated at first start, owner-only, never printed"):
+        key_path = "/var/lib/forge-keys/webhook.key"
+        server.succeed(f"test \"$(stat -c '%U:%G %a' {key_path})\" = 'forge:forge 400'")
+        server.succeed(f"test \"$(base64 -d {key_path} | wc -c)\" = 32")
+        key = server.succeed(f"cat {key_path}").strip()
+        assert len(key) == 44, "the key file should hold one base64 line of 32 bytes"
+        before = server.succeed(f"sha256sum {key_path} | cut -d' ' -f1").strip()
+
+        # A second start must leave the existing key alone.
+        server.succeed("systemctl restart forge-webhook-key.service")
+        after = server.succeed(f"sha256sum {key_path} | cut -d' ' -f1").strip()
+        assert before == after, "an existing webhook key was changed"
+
+        server.succeed("journalctl -u forge-webhook-key.service -u forge.service --no-pager -o cat > /root/journal.txt")
+        server.fail(f"grep -qF '{key}' /root/journal.txt")
+
+        # forge loaded the key: webhooks can be created, and the secret is shown once.
+        server.succeed(
+            f"curl -sf -X POST -H 'Authorization: Bearer {token}' -H 'Content-Type: application/json' "
+            "-d '{\"url\":\"https://hooks.example.test/in\",\"events\":[\"push\"]}' "
+            "http://127.0.0.1:8080/api/repos/demo/webhooks | grep -q '\"secret\"'"
+        )
+
+    with subtest("embed allow-list is a database value, managed by the admin commands"):
+        api = "FORGE_URL=http://127.0.0.1:8080"
+        admin = f"runuser -u forge -- env FORGE_DSN='{dsn}' forge"
+
+        assert json.loads(server.succeed(f"{admin} -embed-origin-list --json")) == []
+        # Embeds are off until an origin is on the list.
+        server.fail(f"{api} FORGE_TOKEN={token} forge embed add demo --title CI --url https://runner.example.test/runs")
+
+        added = json.loads(server.succeed(f"{admin} -embed-origin-add https://runner.example.test --json"))
+        assert added["origin"] == "https://runner.example.test", added
+        server.fail(f"{admin} -embed-origin-add https://runner.example.test")
+        server.succeed(f"{api} FORGE_TOKEN={token} forge embed add demo --title CI --url https://runner.example.test/runs")
+        server.fail(f"{api} FORGE_TOKEN={token} forge embed add demo --title x --url https://evil.example.test/")
+
+        server.succeed(f"{admin} -embed-origin-remove https://runner.example.test")
+        assert json.loads(server.succeed(f"{admin} -embed-origin-list --json")) == []
+        server.fail(f"{api} FORGE_TOKEN={token} forge embed add demo --title CI --url https://runner.example.test/runs")
   '';
 }

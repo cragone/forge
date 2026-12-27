@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -174,13 +176,95 @@ type adminOptions struct {
 	RotateToken  uint
 	TokenLabel   string
 	TokenExpires string
+
+	EmbedOriginAdd    string
+	EmbedOriginRemove string
+	EmbedOriginList   bool
+	JSON              bool
 }
 
-// any reports whether an admin command was requested.
+// any reports whether a user, token or admin-flag command was requested.
 func (o adminOptions) any() bool {
 	return o.ListUsers || o.Disable != "" || o.Enable != "" || o.MakeAdmin != "" ||
 		o.RemoveAdmin != "" || o.NewToken != "" || o.ListTokens != "" ||
 		o.RevokeToken != 0 || o.RotateToken != 0
+}
+
+// anyEmbedOrigin reports whether an embed allow-list command was requested.
+func (o adminOptions) anyEmbedOrigin() bool {
+	return o.EmbedOriginAdd != "" || o.EmbedOriginRemove != "" || o.EmbedOriginList
+}
+
+// Exit codes for the embed allow-list commands.
+const (
+	exitOK    = 0
+	exitFail  = 1 // the command ran and failed: refused, not found, database error
+	exitUsage = 2 // bad flags: none or more than one command
+)
+
+// runEmbedOriginAdmin performs one of -embed-origin-add, -embed-origin-remove
+// or -embed-origin-list. With --json the answer, or the error, is a JSON
+// object or array on stdout. Otherwise errors go to stderr as text.
+func runEmbedOriginAdmin(db *gorm.DB, o adminOptions, stdout, stderr io.Writer) int {
+	n := 0
+	for _, set := range []bool{o.EmbedOriginAdd != "", o.EmbedOriginRemove != "", o.EmbedOriginList} {
+		if set {
+			n++
+		}
+	}
+	if n != 1 {
+		fmt.Fprintln(stderr, "give exactly one of -embed-origin-add, -embed-origin-remove, -embed-origin-list")
+		return exitUsage
+	}
+
+	var (
+		answer any
+		text   string
+		err    error
+	)
+	switch {
+	case o.EmbedOriginAdd != "":
+		var row EmbedOrigin
+		row, err = addEmbedOrigin(db, o.EmbedOriginAdd)
+		answer, text = row, fmt.Sprintf("embed origin %s added\n", row.Origin)
+	case o.EmbedOriginRemove != "":
+		var origin string
+		origin, err = removeEmbedOrigin(db, o.EmbedOriginRemove)
+		answer = map[string]string{"removed": origin}
+		text = fmt.Sprintf("embed origin %s removed\n", origin)
+	default:
+		var rows []EmbedOrigin
+		rows, err = listEmbedOrigins(db)
+		answer = rows
+		if err == nil {
+			var b strings.Builder
+			for _, r := range rows {
+				fmt.Fprintf(&b, "%s\t%s\n", r.Origin, r.CreatedAt.Format(time.RFC3339))
+			}
+			text = b.String()
+		}
+	}
+
+	if err != nil {
+		if o.JSON {
+			b, _ := json.Marshal(map[string]string{"error": err.Error()})
+			fmt.Fprintln(stdout, string(b))
+		} else {
+			fmt.Fprintln(stderr, err)
+		}
+		return exitFail
+	}
+	if o.JSON {
+		b, err := json.Marshal(answer)
+		if err != nil {
+			fmt.Fprintln(stderr, "could not encode the answer")
+			return exitFail
+		}
+		fmt.Fprintln(stdout, string(b))
+		return exitOK
+	}
+	fmt.Fprint(stdout, text)
+	return exitOK
 }
 
 // runAdmin performs the one admin command in o and writes its output to out.

@@ -71,9 +71,9 @@ type server struct {
 	webhookBox *secretBox
 	// webhookNets are networks a hook may reach even when they are private (webhook_config.go).
 	webhookNets []*net.IPNet
-	// embedOrigins are the origins a repo embed may use, from FORGE_EMBED_ORIGINS (embeds.go).
-	// Empty means embedding is off.
-	embedOrigins []string
+	// originCache holds the embed allow-list for the UI's CSP (embeds.go). The
+	// allow-list itself is the embed_origins table.
+	originCache embedOriginCache
 	// clock and jitter are replaceable in tests. clientOnce guards the HTTP client used for deliveries.
 	clock      func() time.Time
 	jitter     func(n int64) int64
