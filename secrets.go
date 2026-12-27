@@ -18,6 +18,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -51,19 +52,35 @@ func secretView(r RepoSecret) secretJSON {
 	return secretJSON{Name: r.Name, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
-// secretRepo loads the repo and requires the caller to own it. Other callers
-// get 403, whether or not they could read the repo.
-func (s *server) secretRepo(c *gin.Context) (Repo, User, bool) {
+// secretRepo loads the repo for a secret route. A caller with no access to a
+// private repo gets 404, the same as for a missing repo. Routes that need the
+// owner (ownerOnly) answer 403 to members and other callers.
+func (s *server) secretRepo(c *gin.Context, ownerOnly bool) (Repo, User, bool) {
 	repo, ok := s.repoByName(c)
 	if !ok {
 		return Repo{}, User{}, false
 	}
 	u := c.MustGet("user").(User)
-	if repo.OwnerID != u.ID {
+	member, err := s.canPush(repo, u.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "access check failed"})
+		return Repo{}, User{}, false
+	}
+	if repo.Private && !member {
+		c.JSON(http.StatusNotFound, gin.H{"error": "repo not found"})
+		return Repo{}, User{}, false
+	}
+	if ownerOnly && repo.OwnerID != u.ID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "only the repo owner can read or change secret values"})
 		return Repo{}, User{}, false
 	}
 	return repo, u, true
+}
+
+// secretAAD binds a sealed value to its row: the repo id and the secret name.
+// A value sealed for one row does not open for another.
+func secretAAD(repoID uint, name string) []byte {
+	return []byte("forge-repo-secret\x00" + strconv.FormatUint(uint64(repoID), 10) + "\x00" + name)
 }
 
 // secretName validates the :secret route parameter.
@@ -86,11 +103,10 @@ func (s *server) liveSecret(repo Repo, name string) (RepoSecret, error) {
 // listSecrets returns the live secret names and timestamps. Owner and members
 // may read it; the owner flag tells a client which actions it may take.
 func (s *server) listSecrets(c *gin.Context) {
-	repo, ok := s.repoByName(c)
+	repo, u, ok := s.secretRepo(c, false)
 	if !ok {
 		return
 	}
-	u := c.MustGet("user").(User)
 	member, err := s.canPush(repo, u.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list secrets"})
@@ -116,7 +132,7 @@ func (s *server) listSecrets(c *gin.Context) {
 // rotation: the value is replaced and the name is kept. Either way the repo
 // gets a secret.updated event with the name only.
 func (s *server) setSecret(c *gin.Context) {
-	repo, u, ok := s.secretRepo(c)
+	repo, u, ok := s.secretRepo(c, true)
 	if !ok {
 		return
 	}
@@ -135,7 +151,7 @@ func (s *server) setSecret(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "value must be 1 to 65536 bytes"})
 		return
 	}
-	sealed, err := s.webhookBox.seal(*in.Value)
+	sealed, err := s.webhookBox.sealBound(*in.Value, secretAAD(repo.ID, name))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not store secret"})
 		return
@@ -200,7 +216,7 @@ func (s *server) setSecret(c *gin.Context) {
 // before the value is sent: if the audit entry cannot be written, no value is
 // returned.
 func (s *server) showSecretValue(c *gin.Context) {
-	repo, u, ok := s.secretRepo(c)
+	repo, u, ok := s.secretRepo(c, true)
 	if !ok {
 		return
 	}
@@ -217,7 +233,7 @@ func (s *server) showSecretValue(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "secret not found"})
 		return
 	}
-	value, err := s.webhookBox.open(*row.ValueEnc)
+	value, err := s.webhookBox.openBound(*row.ValueEnc, secretAAD(repo.ID, name))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not read secret"})
 		return
@@ -234,7 +250,7 @@ func (s *server) showSecretValue(c *gin.Context) {
 // deleteSecret removes a secret's value and keeps a tombstone, so the removal
 // is reported as secret.deleted (name only) and the name can be set again.
 func (s *server) deleteSecret(c *gin.Context) {
-	repo, u, ok := s.secretRepo(c)
+	repo, u, ok := s.secretRepo(c, true)
 	if !ok {
 		return
 	}

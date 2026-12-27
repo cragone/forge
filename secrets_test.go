@@ -62,7 +62,7 @@ func TestSecretSealedAtRest(t *testing.T) {
 	if stored.ValueEnc == nil || strings.Contains(*stored.ValueEnc, secretPlainValue) {
 		t.Fatal("value stored in the clear or missing")
 	}
-	if got, err := f.s.webhookBox.open(*stored.ValueEnc); err != nil || got != secretPlainValue {
+	if got, err := f.s.webhookBox.openBound(*stored.ValueEnc, secretAAD(stored.RepoID, stored.Name)); err != nil || got != secretPlainValue {
 		t.Fatalf("sealed value does not open to the set value: %v", err)
 	}
 	// The row and every table that could hold a copy stay free of the value.
@@ -139,7 +139,7 @@ func TestSecretMemberRefusedWrites(t *testing.T) {
 	}
 	var stored RepoSecret
 	f.db.Where("name = ?", "API_KEY").First(&stored)
-	if got, _ := f.s.webhookBox.open(*stored.ValueEnc); got != "first-value" {
+	if got, _ := f.s.webhookBox.openBound(*stored.ValueEnc, secretAAD(stored.RepoID, stored.Name)); got != "first-value" {
 		t.Fatal("a refused member write changed the value")
 	}
 }
@@ -308,5 +308,50 @@ func TestSecretBrowserSessionNeedsCSRFForWrites(t *testing.T) {
 	}
 	if code, _ := f.sessionReq(t, http.MethodGet, target+"/value", "carol", "", ""); code != http.StatusForbidden {
 		t.Fatalf("member session read: %d", code)
+	}
+}
+
+// A sealed value moved to another row does not open: the ciphertext is bound
+// to its repo and name.
+func TestSecretValueMovedToAnotherRowFailsToOpen(t *testing.T) {
+	f := newSecretFixture(t)
+	f.put(f.alice, "FIRST_KEY", secretPlainValue)
+	f.put(f.alice, "SECOND_KEY", "other-value")
+	if err := f.db.Exec("UPDATE repo_secrets SET value_enc = (SELECT value_enc FROM repo_secrets WHERE name = 'FIRST_KEY') WHERE name = 'SECOND_KEY'").Error; err != nil {
+		t.Fatal(err)
+	}
+	code, body := apiDo(t, http.MethodGet, f.secretURL("/SECOND_KEY/value"), f.alice, "")
+	if code == http.StatusOK || strings.Contains(body, secretPlainValue) {
+		t.Fatalf("moved value opened: %d %s", code, body)
+	}
+	var moved RepoSecret
+	f.db.Where("name = ?", "SECOND_KEY").First(&moved)
+	if _, err := f.s.webhookBox.openBound(*moved.ValueEnc, secretAAD(moved.RepoID, "SECOND_KEY")); err == nil {
+		t.Fatal("ciphertext opened under the other row's name")
+	}
+}
+
+// On a private repo a non-member gets 404 on every secret route, and a member
+// can list names but not read values.
+func TestSecretPrivateRepoHidesFromNonMembers(t *testing.T) {
+	f := newSecretFixture(t)
+	f.put(f.alice, "API_KEY", secretPlainValue)
+	if err := f.db.Model(&Repo{}).Where("name = ?", "demo").Update("is_private", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := apiDo(t, http.MethodGet, f.secretURL(""), f.bob, ""); code != http.StatusNotFound {
+		t.Fatalf("stranger list on private repo: %d", code)
+	}
+	if code, _ := apiDo(t, http.MethodGet, f.secretURL("/API_KEY/value"), f.bob, ""); code != http.StatusNotFound {
+		t.Fatalf("stranger read on private repo: %d", code)
+	}
+	if code, _ := f.put(f.bob, "API_KEY", "x"); code != http.StatusNotFound {
+		t.Fatalf("stranger write on private repo: %d", code)
+	}
+	if code, body := apiDo(t, http.MethodGet, f.secretURL(""), f.carol, ""); code != http.StatusOK || strings.Contains(body, secretPlainValue) {
+		t.Fatalf("member list on private repo: %d %s", code, body)
+	}
+	if code, _ := apiDo(t, http.MethodGet, f.secretURL("/API_KEY/value"), f.carol, ""); code != http.StatusForbidden {
+		t.Fatalf("member read on private repo: %d", code)
 	}
 }
