@@ -17,6 +17,7 @@
 //	forge webhook list|create|show|update|delete|ping|rotate-secret|deliveries|redeliver ...
 //	forge webhook verify ...                   # offline signature check; see client_webhook.go
 //	forge events <repo> [--follow] ...         # event feed, see client_webhook.go
+//	forge embed list|add|remove ...            # runner pages on a repo's Runners tab, see embeds.go
 //	forge compare <repo> BASE HEAD             # commits and files between refs
 //	forge hook post-receive                     run by git after a push (see hooks.go), not by users
 //	forge identity link <identity> <user> | unlink <identity> | list [--json]
@@ -37,6 +38,8 @@
 //	                         Without it, webhooks cannot be created.
 //	FORGE_WEBHOOK_ALLOWED_NETS  CIDRs that hooks may reach even when private, e.g. "192.168.10.0/24".
 //	                         Empty allows no private network.
+//	FORGE_EMBED_ORIGINS      comma-separated https origins that repo embeds may use, e.g.
+//	                         "https://runner.example.com". Empty (the default) turns embeds off.
 //	-data                    directory holding the bare git repositories (default ./data/repos)
 //
 // With the login gate on, everything but /healthz needs either a login session
@@ -149,6 +152,11 @@ func main() {
 		fatal("webhook allow-list", err)
 	}
 	s.webhookNets = nets
+	embedOrigins, err := parseEmbedOrigins(os.Getenv("FORGE_EMBED_ORIGINS"))
+	if err != nil {
+		fatal("embed allow-list", err)
+	}
+	s.embedOrigins = embedOrigins
 	go s.auditRetentionLoop()
 	go s.eventRetentionLoop()
 	go s.deliveryLoop()
