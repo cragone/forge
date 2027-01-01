@@ -175,6 +175,42 @@ func TestRepoBrowse(t *testing.T) {
 		}
 	})
 
+	t.Run("raw serves images by content", func(t *testing.T) {
+		png := "\x89PNG\r\n\x1a\n"
+		big := strings.Repeat("\x00", 2<<20)
+		write("small.dat", png)
+		write("big.png", png+big)
+		write("huge.png", png+strings.Repeat("\x00", maxImageBytes))
+		write("fake.png", "<html><script>alert(1)</script>")
+		write("big.bin", big)
+		write("pic.svg", `<svg xmlns="http://www.w3.org/2000/svg"/>`)
+		runGit(t, work, "commit", "-q", "-m", "images")
+		runGit(t, work, "-c", "http.extraHeader=Authorization: Bearer "+alice, "push", "-q",
+			srv.URL+"/git/demo.git", "main")
+
+		for name, want := range map[string]struct {
+			code int
+			kind string
+		}{
+			"small.dat": {http.StatusOK, "image/png"},
+			"big.png":   {http.StatusOK, "image/png"},
+			"huge.png":  {http.StatusRequestEntityTooLarge, "application/json"},
+			"big.bin":   {http.StatusRequestEntityTooLarge, "application/json"},
+			"fake.png":  {http.StatusOK, "text/plain"},
+			"pic.svg":   {http.StatusOK, "text/plain"},
+		} {
+			resp, err := http.Get(srv.URL + "/api/repos/demo/raw?path=" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			ct := resp.Header.Get("Content-Type")
+			if resp.StatusCode != want.code || !strings.HasPrefix(ct, want.kind) {
+				t.Errorf("%s: %d %q, want %d %s", name, resp.StatusCode, ct, want.code, want.kind)
+			}
+		}
+	})
+
 	t.Run("raw rejects bad paths", func(t *testing.T) {
 		cases := map[string]int{
 			"/api/repos/demo/raw?path=../x":              http.StatusBadRequest,
