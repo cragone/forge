@@ -27,7 +27,7 @@ buildGoModule {
 
   src = lib.cleanSource ../.;
 
-  vendorHash = "sha256-dJ1c9c2o9fo+DiKZHiREtAPjHBl930FL8td4ByLqSRI=";
+  vendorHash = "sha256-BUq5qnbdbiJ/+vDjdN74w6T39xqgrm3fwutSM7F8Qj0=";
 
   # Put the built UI where ui.go embeds it.
   preBuild = ''
