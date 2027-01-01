@@ -2,8 +2,12 @@ import { useEffect, useState } from "react";
 import { getJSON, getText, repoPath } from "../api.js";
 import Alert from "../ui/Alert.jsx";
 import Board from "./Board.jsx";
+import Breadcrumbs from "../ui/Breadcrumbs.jsx";
+import CodeView from "../ui/CodeView.jsx";
+import FileIcon from "../ui/FileIcon.jsx";
 import Link from "../ui/Link.jsx";
 import Loading from "../ui/Loading.jsx";
+import Panel from "../ui/Panel.jsx";
 import Table from "../ui/Table.jsx";
 import { PullList, PullView } from "./Pulls.jsx";
 import Runners from "./Runners.jsx";
@@ -47,79 +51,133 @@ function joinPath(path, child) {
   return path ? `${path}/${child}` : child;
 }
 
-function Tree({ name, path }) {
-  const [entries, setEntries] = useState(null);
-  const [error, setError] = useState("");
+// parentLink is the folder that holds path.
+function parentLink(base, path) {
+  const cut = path.lastIndexOf("/");
+  return cut < 0 ? base : fileLink(base, "tree", path.slice(0, cut));
+}
+
+// crumbs is the path bar: the repository, each folder, then the current entry.
+function crumbs(name, path) {
+  const base = `/r/${encodeURIComponent(name)}`;
+  const parts = path ? path.split("/") : [];
+  return [
+    { label: name, to: base },
+    ...parts.map((label, i) => ({ label, to: fileLink(base, "tree", parts.slice(0, i + 1).join("/")) })),
+  ];
+}
+
+// useLoad runs load for a repo path. An answer is only used while its path is
+// still the current one, so a slow folder never replaces a newer one.
+function useLoad(load, name, path) {
+  const key = `${name}/${path}`;
+  const [result, setResult] = useState({});
 
   useEffect(() => {
-    setEntries(null);
-    setError("");
-    getJSON(repoPath(name, "tree", path ? { path } : null))
-      .then(setEntries)
-      .catch((e) => setError(e.message));
-  }, [name, path]);
+    let current = true;
+    setResult({});
+    load()
+      .then((data) => current && setResult({ key, data }))
+      .catch((e) => current && setResult({ key, error: e.message }));
+    return () => {
+      current = false;
+    };
+  }, [key]);
 
+  return result.key === key ? result : {};
+}
+
+// Folders sort before files, then by name.
+function byKindThenName(a, b) {
+  if (a.type !== b.type) return a.type === "tree" ? -1 : 1;
+  return a.name.localeCompare(b.name);
+}
+
+function count(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function Tree({ name, path }) {
+  const { data, error } = useLoad(() => getJSON(repoPath(name, "tree", path ? { path } : null)), name, path);
   const base = `/r/${encodeURIComponent(name)}`;
-  const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const entries = data && [...data].sort(byKindThenName);
+  const folders = entries ? entries.filter((e) => e.type === "tree").length : 0;
+
+  const rows = entries && [
+    ...(path ? [{ name: "..", type: "tree", to: parentLink(base, path) }] : []),
+    ...entries.map((e) => ({ ...e, to: fileLink(base, e.type === "tree" ? "tree" : "blob", joinPath(path, e.name)) })),
+  ];
 
   return (
-    <div>
-      {path && (
-        <p className="mb-2">
-          <Link to={parent ? fileLink(base, "tree", parent) : base}>..</Link> / {path}
-        </p>
-      )}
-      {error && <Alert>{error}</Alert>}
-      {!error && entries === null && <Loading />}
-      {entries && (
-        <Table
-          rowKey={(e) => e.name}
-          empty="This folder is empty."
-          columns={[
-            {
-              header: "Name",
-              cell: (e) => {
-                const child = joinPath(path, e.name);
-                const kind = e.type === "tree" ? "tree" : "blob";
-                return <Link to={fileLink(base, kind, child)}>{e.name}{e.type === "tree" ? "/" : ""}</Link>;
+    <Panel
+      header={
+        <>
+          <Breadcrumbs items={crumbs(name, path)} />
+          {entries && (
+            <span className="text-sm opacity-70">
+              {count(folders, "folder")}, {count(entries.length - folders, "file")}
+            </span>
+          )}
+        </>
+      }
+    >
+      <div className="px-1">
+        {error && <Alert>{error}</Alert>}
+        {!error && !rows && <Loading />}
+        {rows && (
+          <Table
+            hover
+            rowKey={(e) => e.name}
+            empty="This folder is empty."
+            columns={[
+              {
+                header: "Name",
+                cell: (e) => (
+                  <Link to={e.to} className="link-hover flex items-center gap-2 font-mono">
+                    <FileIcon folder={e.type === "tree"} />
+                    <span className="break-all">
+                      {e.name}
+                      {e.type === "tree" && e.name !== ".." ? "/" : ""}
+                    </span>
+                  </Link>
+                ),
               },
-            },
-          ]}
-          rows={entries}
-        />
-      )}
-    </div>
+            ]}
+            rows={rows}
+          />
+        )}
+      </div>
+    </Panel>
   );
 }
 
 function Blob({ name, path }) {
-  const [text, setText] = useState(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    setText(null);
-    setError("");
-    getText(repoPath(name, "blob", { path }))
-      .then(setText)
-      .catch((e) => setError(e.message));
-  }, [name, path]);
-
+  const { data: text, error } = useLoad(() => getText(repoPath(name, "blob", { path })), name, path);
   const base = `/r/${encodeURIComponent(name)}`;
-  const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const loaded = text !== undefined;
+  // A NUL byte means this is not text worth printing.
+  const binary = loaded && text.includes("\0");
+  // A final newline ends the last line. It does not start another one.
+  const lines = loaded && !binary && text !== "" ? text.replace(/\n$/, "").split("\n") : [];
 
   return (
-    <div>
-      <p className="mb-2">
-        <Link to={parent ? fileLink(base, "tree", parent) : base}>..</Link> / {path}
-      </p>
-      {error && <Alert>{error}</Alert>}
-      {!error && text === null && <Loading label="Loading file" />}
-      {text !== null && (
-        <pre className="bg-base-200 p-4 rounded-box overflow-x-auto text-sm">
-          <code>{text}</code>
-        </pre>
-      )}
-    </div>
+    <Panel
+      header={
+        <>
+          <Breadcrumbs items={crumbs(name, path)} />
+          <span className="flex items-center gap-3 text-sm">
+            {loaded && !binary && <span className="opacity-70">{count(lines.length, "line")}</span>}
+            <Link to={parentLink(base, path)}>Back to folder</Link>
+          </span>
+        </>
+      }
+    >
+      {error && <div className="px-3"><Alert>{error}</Alert></div>}
+      {!error && !loaded && <div className="p-3"><Loading label="Loading file" /></div>}
+      {binary && <p className="p-3 opacity-70">Binary file not shown.</p>}
+      {loaded && text === "" && <p className="p-3 opacity-70">This file is empty.</p>}
+      {lines.length > 0 && <CodeView lines={lines} />}
+    </Panel>
   );
 }
 
