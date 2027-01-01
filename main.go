@@ -174,6 +174,8 @@ func main() {
 	go s.auditRetentionLoop()
 	go s.eventRetentionLoop()
 	go s.deliveryLoop()
+	go s.reminderLoop()
+	go s.pushLoop()
 	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
 		cookies := strings.Fields(strings.ReplaceAll(os.Getenv("FORGE_AUTH_COOKIES"), ",", " "))
 		authn, err := newForwardAuthIdentity(raw, os.Getenv("FORGE_AUTH_LOGIN_URL"), cookies, os.Getenv("FORGE_AUTH_IDENTITY_HEADER"))

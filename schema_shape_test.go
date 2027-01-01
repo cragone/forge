@@ -22,6 +22,8 @@ func TestPayloadShapeMatchesSchemas(t *testing.T) {
 		"secret-event.schema.json":  secretEventData{},
 		"pull-request.schema.json":  pullEventData{},
 		"issue.schema.json":         issueEventData{},
+		"status.schema.json":        statusEventData{},
+		"card.schema.json":          cardEventData{},
 		"envelope.schema.json":      eventEnvelope{},
 	}
 	for file, v := range cases {

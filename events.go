@@ -39,6 +39,7 @@ var feedEventTypes = map[string]bool{
 	"pull_request.opened": true, "pull_request.updated": true, "pull_request.closed": true,
 	"pull_request.merged": true, "issue.opened": true, "issue.closed": true,
 	"secret.updated": true, "secret.deleted": true,
+	"status.success": true, "status.failure": true, "card.due_soon": true, "card.overdue": true,
 }
 
 type repoRef struct {
@@ -146,6 +147,9 @@ func (s *server) writeEvents(tx *gorm.DB, repo Repo, dir, actor string, evs []pe
 			return err
 		}
 		if err := s.queueDeliveries(tx, repo.ID, ev, env, id); err != nil {
+			return err
+		}
+		if err := s.queueNotifications(tx, repo, ev, env); err != nil {
 			return err
 		}
 	}

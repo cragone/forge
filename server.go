@@ -74,6 +74,8 @@ type server struct {
 	// originCache holds the embed allow-list for the UI's CSP (embeds.go). The
 	// allow-list itself is the embed_origins table.
 	originCache embedOriginCache
+	// reports limits how often a report key may post (notify.go).
+	reports reportLimiter
 	// clock and jitter are replaceable in tests. clientOnce guards the HTTP client used for deliveries.
 	clock      func() time.Time
 	jitter     func(n int64) int64
@@ -273,6 +275,8 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/users/:name/ssh-keys", s.requireAuth(), s.listSSHKeys)
 	api.POST("/users/:name/ssh-keys", s.requireAuth(), s.addSSHKey)
 	api.DELETE("/users/:name/ssh-keys/:id", s.requireAuth(), s.removeSSHKey)
+
+	s.notifyRoutes(api)
 
 	// Git over smart HTTP. Access is checked by gitAccess.
 	r.Any("/git/*path", s.gitAccess(), limitGitBody(), bufferGitBody(), s.gitServe())

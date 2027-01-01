@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/forge/webhooks/card.schema.json",
+  "title": "card.due_soon and card.overdue data",
+  "type": "object",
+  "required": [
+    "number",
+    "title",
+    "due",
+    "days_left",
+    "column"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "due": {
+      "type": "string",
+      "format": "date"
+    },
+    "days_left": {
+      "type": "integer"
+    },
+    "column": {
+      "type": "string"
+    }
+  }
+}
