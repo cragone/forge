@@ -2,3 +2,32 @@
 @plugin "daisyui" {
   themes: light --default, dark --prefersdark;
 }
+
+/* Diff colors (pages/review). The sign is drawn from data-sign, so selecting
+   and copying code leaves it out. */
+.d-add { background: color-mix(in oklab, var(--color-success) 16%, transparent); }
+.d-del { background: color-mix(in oklab, var(--color-error) 14%, transparent); }
+.d-none { background: var(--color-base-200); }
+.d-add .d-word, .d-add.d-word { background: color-mix(in oklab, var(--color-success) 38%, transparent); }
+.d-del .d-word, .d-del.d-word { background: color-mix(in oklab, var(--color-error) 34%, transparent); }
+.d-num {
+  user-select: none;
+  vertical-align: top;
+  text-align: right;
+  padding: 0 0.5rem 0 0.25rem;
+  opacity: 0.55;
+  white-space: nowrap;
+}
+td[data-sign] { position: relative; padding-left: 1.5ch; tab-size: 4; }
+td[data-sign]::before { content: attr(data-sign); position: absolute; left: 0.25ch; opacity: 0.6; }
+
+.tk-kw { color: #8b2fc9; }
+.tk-str { color: #0a6640; }
+.tk-num { color: #a04a00; }
+.tk-com { color: #5f6772; font-style: italic; }
+@media (prefers-color-scheme: dark) {
+  .tk-kw { color: #d2a8ff; }
+  .tk-str { color: #8ddb9c; }
+  .tk-num { color: #ffb86b; }
+  .tk-com { color: #9aa4b2; }
+}

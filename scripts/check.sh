@@ -34,6 +34,9 @@ if [ -z "${FORGE_TEST_DSN:-}" ]; then
 fi
 go test -count=1 ./...
 
+echo "== node tests (diff logic)"
+"${NIX[@]}" shell nixpkgs#nodejs --command node --test web/src/diff/*.test.js
+
 echo "== nix build"
 "${NIX[@]}" build .#default --no-link
 

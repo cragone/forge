@@ -74,8 +74,8 @@ export default function App() {
         </Link>
         <Account session={session} refresh={refresh} />
       </header>
-      {/* The board needs the whole window; other pages read better narrow. */}
-      <main className={r.view === "board" ? "p-4 lg:px-6" : "max-w-5xl mx-auto p-4"}>
+      {/* The board and diffs need the whole window; other pages read better narrow. */}
+      <main className={r.view === "board" ? "p-4 lg:px-6" : r.view === "pull" ? "p-2 sm:p-4 lg:px-6" : "max-w-5xl mx-auto p-4"}>
         {r.page === "list" && <RepoList key={session?.user ?? ""} signedIn={!!session} />}
         {r.page === "repo" && <Repo name={r.name} view={r.view} path={r.path} session={session} />}
         {r.page === "notifications" && <Notifications session={session} />}
