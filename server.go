@@ -400,7 +400,7 @@ func (s *server) gitHTTP(repo, actor string) http.Handler {
 
 func (s *server) listRepos(c *gin.Context) {
 	q := s.db.Order("name")
-	if u, ok := s.optionalUser(c.Request); ok {
+	if u, ok := s.viewer(c.Request); ok {
 		q = q.Where("is_private = false OR owner_id = ? OR id IN (SELECT repo_id FROM repo_members WHERE user_id = ?)", u.ID, u.ID)
 	} else {
 		q = q.Where("is_private = false")

@@ -70,7 +70,7 @@ export default function App() {
         <Account session={session} refresh={refresh} />
       </header>
       <main className="max-w-5xl mx-auto p-4">
-        {r.page === "list" && <RepoList />}
+        {r.page === "list" && <RepoList key={session?.user ?? ""} signedIn={!!session} />}
         {r.page === "repo" && <Repo name={r.name} view={r.view} path={r.path} session={session} />}
         {r.page === "login" && <Login onSignedIn={refresh} />}
       </main>
