@@ -338,6 +338,39 @@ func TestReview(t *testing.T) {
 		t.Fatalf("session write without CSRF: %d", code)
 	}
 
+	// Merging from the browser: CSRF, push access, and only the head reviewed.
+	merge := func(csrf, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL+pr+"/merge", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", srv.URL)
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if got := call(200, "GET", pr, "bob", ""); !strings.Contains(got, `"can_merge":true`) {
+		t.Fatalf("a member can merge: %s", got)
+	}
+	if code, got := merge("wrong", `{}`); code != 403 {
+		t.Fatalf("merge without CSRF: %d %s", code, got)
+	}
+	if code, got := merge(csrfToken(cookie), `{"head_sha":"`+first.HeadSHA+`"}`); code != 409 || !strings.Contains(got, "new commits") {
+		t.Fatalf("merge of a stale head: %d %s", code, got)
+	}
+	latest, _ := files("bob")
+	if code, got := merge(csrfToken(cookie), `{"strategy":"squash","head_sha":"`+latest.HeadSHA+`"}`); code != 200 || !strings.Contains(got, `"state":"merged"`) {
+		t.Fatalf("session merge: %d %s", code, got)
+	}
+	if got := call(200, "GET", pr, "bob", ""); strings.Contains(got, "can_merge") {
+		t.Fatalf("merged pull request still offers a merge: %s", got)
+	}
+
 	// The CLI against the real server.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FORGE_URL", srv.URL)

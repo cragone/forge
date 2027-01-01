@@ -10,6 +10,7 @@ import { useMedia } from "../../ui/useMedia.js";
 import Composer from "./Composer.jsx";
 import FileDiff, { fileId } from "./FileDiff.jsx";
 import FileTree, { treeOrder } from "./FileTree.jsx";
+import Merge from "./Merge.jsx";
 import Thread from "./Thread.jsx";
 import ViewSettings from "./ViewSettings.jsx";
 import { usePrefs } from "./prefs.js";
@@ -342,6 +343,19 @@ export default function ReviewPage({ name, number, session }) {
             {p.merged_by && ` · merged by ${p.merged_by}`}
           </p>
           {p.body && <p className="whitespace-pre-wrap my-4 max-w-3xl">{p.body}</p>}
+          {session && p.can_merge && revs && (
+            <Merge
+              url={url}
+              pull={p}
+              head={revs.head_sha}
+              csrf={session.csrf_token}
+              unresolved={unresolved.length}
+              onMerged={() => {
+                pull.reload();
+                list.reload();
+              }}
+            />
+          )}
         </>
       )}
 
