@@ -275,7 +275,7 @@ func (s *server) routes() *gin.Engine {
 	api.DELETE("/users/:name/ssh-keys/:id", s.requireAuth(), s.removeSSHKey)
 
 	// Git over smart HTTP. Access is checked by gitAccess.
-	r.Any("/git/*path", s.gitAccess(), limitGitBody(), s.gitServe())
+	r.Any("/git/*path", s.gitAccess(), limitGitBody(), bufferGitBody(), s.gitServe())
 	return r
 }
 
