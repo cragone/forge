@@ -31,3 +31,11 @@ td[data-sign]::before { content: attr(data-sign); position: absolute; left: 0.25
   .tk-num { color: #ffb86b; }
   .tk-com { color: #9aa4b2; }
 }
+
+/* Line numbers choose lines for a comment. */
+.d-pick { font: inherit; width: 100%; text-align: right; cursor: pointer; touch-action: manipulation; }
+@media (hover: hover) {
+  .d-num:hover .d-pick::before { content: "+ "; color: var(--color-primary); font-weight: bold; }
+  .d-num:hover { opacity: 1; }
+}
+td.d-picked { background: color-mix(in oklab, var(--color-warning) 30%, transparent); }

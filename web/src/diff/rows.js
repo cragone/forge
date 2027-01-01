@@ -70,12 +70,22 @@ export function hunkRows(hunks) {
   return rows;
 }
 
-// fullRows lists the lines of a whole-file diff, showing changes with their
-// context and any new-side lines inside a revealed [from, to] range.
-export function fullRows(lines, revealed) {
+// lineKeys names the places a comment can point at on a line: "old:N" and
+// "new:N".
+export function lineKeys(line) {
+  const keys = [];
+  if (line.old) keys.push(`old:${line.old}`);
+  if (line.new) keys.push(`new:${line.new}`);
+  return keys;
+}
+
+// fullRows lists the lines of a whole-file diff, showing changes and wanted
+// lines (a set of lineKeys) with their context, and any new-side lines inside a
+// revealed [from, to] range.
+export function fullRows(lines, revealed, wanted = new Set()) {
   const show = new Array(lines.length).fill(false);
   lines.forEach((line, i) => {
-    if (line.t !== " ") {
+    if (line.t !== " " || lineKeys(line).some((k) => wanted.has(k))) {
       for (let j = Math.max(0, i - contextLines); j <= Math.min(lines.length - 1, i + contextLines); j++) show[j] = true;
     } else if (revealed.some(([from, to]) => line.new >= from && line.new <= to)) {
       show[i] = true;

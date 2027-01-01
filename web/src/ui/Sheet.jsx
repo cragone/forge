@@ -10,6 +10,8 @@ export default function Sheet({ title, onClose, children }) {
   useEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
+    // The dialog focuses its first control. A field that asks for focus wins.
+    dialog.querySelector("[data-autofocus]")?.focus();
     const view = window.visualViewport;
     const lift = () => {
       const hidden = Math.max(0, window.innerHeight - view.height - view.offsetTop);

@@ -241,6 +241,13 @@ func TestReview(t *testing.T) {
 		t.Fatalf("pinned diff moved: %s", pinned)
 	}
 
+	// Positions can be asked for at the commits a page is still showing.
+	at := call(200, "GET", pr+"/threads?base="+first.MergeBase+"&head="+first.HeadSHA, "bob", "")
+	if !strings.Contains(at, `"current":{"path":"a.txt","start_line":20,"line":21}`) {
+		t.Fatalf("pinned threads: %s", at)
+	}
+	call(400, "GET", pr+"/threads?head=HEAD", "bob", "")
+
 	// Comments through the old routes start and end general threads.
 	var cm commentJSON
 	json.Unmarshal([]byte(call(201, "POST", pr+"/comments", "alice", `{"body":"plain"}`)), &cm)
