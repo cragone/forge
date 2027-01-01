@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"io"
 	"net/http"
 	"os/exec"
@@ -146,11 +148,24 @@ func (s *server) commitDetail(c *gin.Context) {
 	})
 }
 
-// maxRawBytes caps the file returned by the raw endpoint.
-const maxRawBytes = 1 << 20 // 1 MiB
+// maxRawBytes caps the file returned by the raw endpoint. Images get the
+// larger maxImageBytes, which stays within what the CLI reads from a response.
+const (
+	maxRawBytes   = 1 << 20 // 1 MiB
+	maxImageBytes = 8 << 20 // 8 MiB
+)
 
-// raw returns a file's bytes. It is served as text/plain with nosniff, so a
-// browser never renders repo content as HTML. Files over maxRawBytes get 413.
+// imageTypes are the content types raw serves as themselves. None of them can
+// run script. SVG can, so it is not here and stays plain text.
+var imageTypes = map[string]bool{
+	"image/png": true, "image/jpeg": true, "image/gif": true,
+	"image/webp": true, "image/bmp": true, "image/x-icon": true,
+}
+
+// raw returns a file's bytes. An image in imageTypes, judged by its content and
+// not its name, is served with that type. Everything else is text/plain. Both
+// carry nosniff, so a browser never renders repo content as HTML. Files over
+// the size cap get 413.
 func (s *server) raw(c *gin.Context) {
 	dir, ok := s.repoDir(c)
 	if !ok {
@@ -171,20 +186,36 @@ func (s *server) raw(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 		return
 	}
-	size, err := gitIn(dir, "cat-file", "-s", spec)
-	if err != nil || atoi64(strings.TrimSpace(string(size))) > maxRawBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "file too large to display"})
+	tooLarge := gin.H{"error": "file too large to display"}
+	out, err := gitIn(dir, "cat-file", "-s", spec)
+	size := atoi64(strings.TrimSpace(string(out)))
+	if err != nil || size > maxImageBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, tooLarge)
 		return
 	}
-	cmd := exec.CommandContext(c.Request.Context(), "git", "-C", dir, "cat-file", "blob", spec)
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "cat-file", "blob", spec)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not read file"})
 		return
 	}
-	c.Header("Content-Type", "text/plain; charset=utf-8")
+	body := bufio.NewReader(stdout)
+	head, _ := body.Peek(512) // DetectContentType reads no more than this
+	contentType := http.DetectContentType(head)
+	if !imageTypes[contentType] {
+		if size > maxRawBytes {
+			cancel()
+			_ = cmd.Wait()
+			c.JSON(http.StatusRequestEntityTooLarge, tooLarge)
+			return
+		}
+		contentType = "text/plain; charset=utf-8"
+	}
+	c.Header("Content-Type", contentType)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Status(http.StatusOK)
-	_, _ = io.Copy(c.Writer, stdout)
+	_, _ = io.Copy(c.Writer, body)
 	_ = cmd.Wait()
 }

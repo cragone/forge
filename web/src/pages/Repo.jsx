@@ -5,6 +5,7 @@ import Board from "./Board.jsx";
 import Breadcrumbs from "../ui/Breadcrumbs.jsx";
 import CodeView from "../ui/CodeView.jsx";
 import FileIcon from "../ui/FileIcon.jsx";
+import ImageView from "../ui/ImageView.jsx";
 import Link from "../ui/Link.jsx";
 import Loading from "../ui/Loading.jsx";
 import Panel from "../ui/Panel.jsx";
@@ -32,7 +33,8 @@ export default function Repo({ name, view, path, session }) {
       </nav>
       {view === "commits" && <CommitLog name={name} />}
       {view === "tree" && <Tree name={name} path={path} />}
-      {view === "blob" && <Blob name={name} path={path} />}
+      {view === "blob" && !isImage(path) && <Blob name={name} path={path} />}
+      {view === "blob" && isImage(path) && <ImageFile name={name} path={path} />}
       {view === "board" && <Board name={name} />}
       {view === "pulls" && <PullList name={name} />}
       {view === "pull" && <PullView name={name} number={path} />}
@@ -147,6 +149,29 @@ function Tree({ name, path }) {
           />
         )}
       </div>
+    </Panel>
+  );
+}
+
+// isImage picks files to show as pictures. The server decides the real type
+// from the content.
+function isImage(path) {
+  return /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(path);
+}
+
+function ImageFile({ name, path }) {
+  const base = `/r/${encodeURIComponent(name)}`;
+  const src = repoPath(name, "raw", { path });
+  return (
+    <Panel
+      header={
+        <>
+          <Breadcrumbs items={crumbs(name, path)} />
+          <Link to={parentLink(base, path)} className="text-sm">Back to folder</Link>
+        </>
+      }
+    >
+      <ImageView key={src} src={src} alt={path} />
     </Panel>
   );
 }
