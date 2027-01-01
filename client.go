@@ -6,7 +6,7 @@ package main
 //
 //	forge board show <repo> [--week YYYY-Www|unscheduled] [--json]
 //	forge whoami [--json]
-//	forge pr <create|list|view|diff|close|reopen|merge|comments|comment> ... (see the usage text)
+//	forge pr <create|list|view|diff|close|reopen|merge|comments|comment|files|threads|reply|resolve|...> ... (see the usage text)
 //
 // Configuration comes from FORGE_URL and FORGE_TOKEN, or from
 // ~/.config/forge/config.toml (or $XDG_CONFIG_HOME/forge/config.toml). The

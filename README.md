@@ -215,3 +215,24 @@ for any identity element in the UI:
 
 The CLI banner is monochrome text, so it needs no color. The mark stays
 readable at 16px: keep the shapes large and the contrast high.
+
+## Reviewing pull requests
+
+Every comment on a pull request belongs to a thread, and every thread can be
+resolved. A thread is about the whole pull request, or about lines of a file.
+Line threads follow their lines as the branch gets new commits. When the lines
+themselves change, the thread is kept and shown as outdated, with the text it
+was written on.
+
+```
+forge pr files <repo> <number>
+forge pr diff <repo> <number> --path FILE [--ignore-whitespace]
+forge pr comment <repo> <number> --path FILE --line N --body TEXT
+forge pr threads <repo> <number> --unresolved
+forge pr reply <repo> <number> <thread> --body TEXT
+forge pr resolve <repo> <number> <thread>
+forge pr viewed <repo> <number> FILE
+```
+
+The pull request author, the thread's starter and repo members can resolve a
+thread. A viewed mark clears when the file changes.
