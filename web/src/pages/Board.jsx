@@ -28,58 +28,87 @@ export default function Board({ name }) {
     };
   }, [name, query]);
 
+  const cardCount = board ? board.columns.reduce((n, col) => n + col.cards.length, 0) : 0;
+
   return (
     <section aria-labelledby="board-heading">
-      <div className="flex flex-wrap items-center gap-2 my-4">
-        <h2 id="board-heading" className="text-xl font-semibold mr-auto">Board</h2>
-        <Button ariaLabel="Previous week" disabled={unscheduled} onClick={() => setWeek((w) => shiftWeek(w, -1))}>
-          Previous
-        </Button>
-        <span className="font-mono" aria-live="polite">
-          {unscheduled ? "Unscheduled" : `${weekLabel(week)} (${weekRangeText(week)})`}
-        </span>
-        <Button ariaLabel="Next week" disabled={unscheduled} onClick={() => setWeek((w) => shiftWeek(w, 1))}>
-          Next
-        </Button>
-        <Button variant="primary" onClick={() => { setUnscheduled(false); setWeek(currentWeek()); }}>
-          This week
-        </Button>
-        <Button onClick={() => setUnscheduled((u) => !u)}>
-          {unscheduled ? "Show weeks" : "Unscheduled"}
-        </Button>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 my-4">
+        <h2 id="board-heading" className="text-xl font-semibold">Board</h2>
+        <div className="flex items-center rounded-field border border-base-300">
+          <Button ariaLabel="Previous week" disabled={unscheduled} onClick={() => setWeek((w) => shiftWeek(w, -1))}>
+            ‹
+          </Button>
+          <span className="px-2 text-sm font-medium text-center min-w-48" aria-live="polite">
+            {unscheduled ? "Unscheduled" : weekRangeText(week)}
+          </span>
+          <Button ariaLabel="Next week" disabled={unscheduled} onClick={() => setWeek((w) => shiftWeek(w, 1))}>
+            ›
+          </Button>
+        </div>
+        {!unscheduled && <span className="font-mono text-sm opacity-60">{weekLabel(week)}</span>}
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          {board && <span className="text-sm opacity-60 mr-2">{cardCount === 1 ? "1 card" : `${cardCount} cards`}</span>}
+          <Button onClick={() => { setUnscheduled(false); setWeek(currentWeek()); }}>This week</Button>
+          <Button variant={unscheduled ? "primary" : "default"} onClick={() => setUnscheduled((u) => !u)}>
+            {unscheduled ? "Show weeks" : "Unscheduled"}
+          </Button>
+        </div>
       </div>
       {error && <Alert>{error}</Alert>}
       {!error && board === null && <Loading label="Loading board" />}
       {board && (
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+        // On a wide screen the columns share the width and fill the window,
+        // and each one scrolls on its own. On a narrow one they stack.
+        <div className="flex flex-col gap-3 md:flex-row md:overflow-x-auto md:h-[calc(100vh-16.5rem)] md:min-h-96">
           {board.columns.map((col) => (
-            <div key={col.id} className="bg-base-200 rounded-box p-2 min-h-24">
-              <h3 className="font-semibold mb-2">
-                {col.name} <span className="opacity-60 text-sm">({col.cards.length})</span>
+            <div key={col.id} className="flex flex-col bg-base-200 rounded-box md:flex-1 md:min-w-60">
+              <h3 className="flex items-center gap-2 px-3 py-2 font-semibold text-sm">
+                {col.name}
+                <span className="badge badge-sm badge-ghost">{col.cards.length}</span>
               </h3>
-              <ul className="flex flex-col gap-2">
+              <ul className="flex flex-col gap-2 px-2 pb-2 md:min-h-0 md:overflow-y-auto">
                 {col.cards.map((card) => (
-                  <li key={card.id} className="card card-compact bg-base-100 shadow-sm">
-                    <div className="card-body">
-                      <p className="text-sm">
-                        <span className="opacity-60">#{card.issue.number}</span> {card.issue.title}
-                      </p>
-                      {card.issue.labels.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {card.issue.labels.map((l) => (
-                            <span key={l} className="badge badge-sm">{l}</span>
-                          ))}
-                        </div>
-                      )}
-                      {card.scheduled_for && <p className="text-xs opacity-70">{card.scheduled_for}</p>}
-                    </div>
-                  </li>
+                  <Card key={card.id} card={card} />
                 ))}
+                {col.cards.length === 0 && (
+                  <li className="rounded-field border border-dashed border-base-300 py-4 text-center text-sm opacity-50">
+                    No cards
+                  </li>
+                )}
               </ul>
             </div>
           ))}
         </div>
       )}
     </section>
+  );
+}
+
+// dayText formats a YYYY-MM-DD date, e.g. "Fri 1 Jan".
+function dayText(day) {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+function Card({ card }) {
+  return (
+    <li className="rounded-field border border-base-300 bg-base-100 p-3 shadow-xs">
+      <p className="text-sm leading-snug break-words">{card.issue.title}</p>
+      {card.issue.labels.length > 0 && (
+        <div className="flex flex-wrap gap-1 mt-2">
+          {card.issue.labels.map((l) => (
+            <span key={l} className="badge badge-sm badge-soft badge-primary">{l}</span>
+          ))}
+        </div>
+      )}
+      <div className="flex justify-between gap-2 mt-2 text-xs opacity-60">
+        <span>#{card.issue.number}</span>
+        {card.scheduled_for && <time dateTime={card.scheduled_for}>{dayText(card.scheduled_for)}</time>}
+      </div>
+    </li>
   );
 }
