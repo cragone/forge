@@ -63,6 +63,8 @@ Every delivery, feed item and CLI output is this object. Schema:
 | `member.added`, `member.removed` | membership changes | `member.schema.json` |
 | `pull_request.opened`, `.updated`, `.closed`, `.merged` | pull request lifecycle; `.updated` only when the head commit changes | `pull-request.schema.json` |
 | `issue.opened`, `issue.closed` | issue lifecycle (not pull requests) | `issue.schema.json` |
+| `status.success`, `status.failure` | a runner reports a result ([notifications](../notifications.md)) | `status.schema.json` |
+| `card.due_soon`, `card.overdue` | a card's date is near or has passed | `card.schema.json` |
 | `secret.updated`, `secret.deleted` | a repo secret is set or rotated, or deleted (name only, never the value) | `secret-event.schema.json` |
 
 A push that creates a branch emits `push` then `branch.created`, same `seq`
@@ -71,7 +73,8 @@ then `branch.deleted`.
 
 `repo.deleted` is not emitted yet: deleting a repo removes its event rows, so it
 needs a retained outbox first. Reopening a pull request or issue emits no event.
-`status.*` is reserved, not built.
+`status.*` comes from runner reports
+and is not tied to a commit unless the report names one.
 
 ### Changed files and directories
 

@@ -13,6 +13,7 @@
         "ping", "push", "branch.created", "branch.deleted", "branch.merged",
         "tag.created", "tag.deleted", "repo.created", "repo.updated",
         "repo.deleted", "member.added", "member.removed",
+        "status.success", "status.failure", "card.due_soon", "card.overdue",
         "pull_request.opened", "pull_request.updated", "pull_request.closed", "pull_request.merged",
         "issue.opened", "issue.closed"
       ]
@@ -25,6 +26,8 @@
     "data": { "type": "object", "description": "Per-type payload. See the schema named after the type." }
   },
   "allOf": [
+    { "if": { "properties": { "type": { "enum": ["status.success", "status.failure"] } } }, "then": { "properties": { "data": { "$ref": "status.schema.json" } } } },
+    { "if": { "properties": { "type": { "enum": ["card.due_soon", "card.overdue"] } } }, "then": { "properties": { "data": { "$ref": "card.schema.json" } } } },
     { "if": { "properties": { "type": { "const": "ping" } } }, "then": { "properties": { "data": { "$ref": "ping.schema.json" } } } },
     { "if": { "properties": { "type": { "const": "push" } } }, "then": { "properties": { "data": { "$ref": "push.schema.json" } } } },
     { "if": { "properties": { "type": { "enum": ["branch.created", "branch.deleted", "tag.created", "tag.deleted"] } } }, "then": { "properties": { "data": { "$ref": "ref-change.schema.json" } } } },

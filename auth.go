@@ -190,6 +190,14 @@ func exemptFromLogin(p string) bool {
 	return path.Clean("/"+p) == "/healthz"
 }
 
+// isReport reports whether a request is a runner's report. A runner has no
+// browser session and no forge token, so this one route skips the gate and
+// checks its report key itself (notify.go).
+func isReport(r *http.Request) bool {
+	ok, err := path.Match("/api/repos/*/report", r.URL.Path)
+	return err == nil && ok && r.Method == http.MethodPost
+}
+
 // isMachinePath reports whether a path is for programs (the JSON API and git
 // HTTP). They get 401 JSON instead of a redirect to the login page.
 func isMachinePath(p string) bool {
@@ -198,7 +206,7 @@ func isMachinePath(p string) bool {
 		clean == "/git" || strings.HasPrefix(clean, "/git/")
 }
 
-// loginGate puts every request, except /healthz, behind the Authenticator:
+// loginGate puts every request, except /healthz and runner reports, behind the Authenticator:
 //
 //   - a request with a forge token (CLI, git) passes if the token is valid,
 //     and gets 401 if not. Handlers still check what the token may do;
@@ -209,7 +217,7 @@ func isMachinePath(p string) bool {
 // With no Authenticator configured it does nothing.
 func (s *server) loginGate() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if s.authn == nil || exemptFromLogin(c.Request.URL.Path) {
+		if s.authn == nil || exemptFromLogin(c.Request.URL.Path) || isReport(c.Request) {
 			c.Next()
 			return
 		}

@@ -70,6 +70,9 @@ func (s *server) serveUI() gin.HandlerFunc {
 		}
 		h := c.Writer.Header()
 		h.Set("Content-Security-Policy", s.uiCSP())
+		if strings.HasSuffix(name, ".webmanifest") {
+			h.Set("Content-Type", "application/manifest+json")
+		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")

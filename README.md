@@ -193,6 +193,11 @@ The page's own server decides whether it may be framed. It must allow forge's
 origin, for example with `frame-ancestors https://git.example.com` in its
 Content-Security-Policy. forge cannot set headers on another server.
 
+## Notifications
+
+forge installs as an app and pushes notifications for runner results, card
+deadlines and repo activity. See [docs/notifications.md](docs/notifications.md).
+
 ## Identity and palette
 
 forge's mark is a hammer striking an anvil, drawn in ASCII for the CLI banner

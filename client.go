@@ -32,7 +32,8 @@ import (
 
 // clientCommands are the first arguments that select the remote CLI.
 var clientCommands = map[string]bool{"board": true, "repo": true, "ssh-key": true, "whoami": true, "issue": true, "pr": true,
-	"webhook": true, "events": true, "compare": true, "embed": true, "secret": true}
+	"webhook": true, "events": true, "compare": true, "embed": true, "secret": true,
+	"notify": true, "report": true, "report-key": true, "reminders": true}
 
 // clientConfig is where the server is and how to authenticate.
 type clientConfig struct {
@@ -182,6 +183,8 @@ func runClient(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "whoami":
 		return runWhoami(args[1:], stdout, stderr)
+	case "notify", "report", "report-key", "reminders":
+		return runNotify(args[0], args[1:], stdout, stderr)
 	}
 	if len(args) < 2 {
 		if len(args) == 1 && args[0] == "pr" {

@@ -6,6 +6,7 @@ import Alert from "./ui/Alert.jsx";
 import RepoList from "./pages/RepoList.jsx";
 import Repo from "./pages/Repo.jsx";
 import Login from "./pages/Login.jsx";
+import Notifications from "./pages/Notifications.jsx";
 import { signOut, useSession } from "./session.js";
 
 // Header shows who is signed in, with sign out, or a sign-in link.
@@ -25,6 +26,7 @@ function Account({ session, refresh }) {
   };
   return (
     <div className="flex items-center gap-2">
+      <Link to="/notifications" className="text-sm">Notifications</Link>
       <span className="font-mono text-sm">{session.user}</span>
       <Button onClick={out}>Sign out</Button>
       {error && <Alert>{error}</Alert>}
@@ -45,6 +47,8 @@ function route(path) {
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "secrets", path: "" };
   m = path.match(/^\/r\/([^/]+)\/pulls\/(\d+)\/?$/);
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "pull", path: m[2] };
+  m = path.match(/^\/r\/([^/]+)\/notifications\/?$/);
+  if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "notifications", path: "" };
   m = path.match(/^\/r\/([^/]+)\/runners\/?$/);
   if (m) return { page: "repo", name: decodeURIComponent(m[1]), view: "runners", path: "" };
   m = path.match(/^\/r\/([^/]+)(?:\/(tree|blob)(?:\/(.+))?)?\/?$/);
@@ -53,6 +57,7 @@ function route(path) {
     const file = m[3] ? decodeURIComponent(m[3]) : "";
     return { page: "repo", name: decodeURIComponent(m[1]), view, path: file.replace(/\/+$/, "") };
   }
+  if (/^\/notifications\/?$/.test(path)) return { page: "notifications" };
   if (/^\/login\/?$/.test(path)) return { page: "login" };
   return { page: "list" };
 }
@@ -73,6 +78,7 @@ export default function App() {
       <main className={r.view === "board" ? "p-4 lg:px-6" : "max-w-5xl mx-auto p-4"}>
         {r.page === "list" && <RepoList key={session?.user ?? ""} signedIn={!!session} />}
         {r.page === "repo" && <Repo name={r.name} view={r.view} path={r.path} session={session} />}
+        {r.page === "notifications" && <Notifications session={session} />}
         {r.page === "login" && <Login onSignedIn={refresh} />}
       </main>
     </div>

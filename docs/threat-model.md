@@ -48,6 +48,14 @@ rollout.
   Events are kept for 90 days (owner default). Owners can read their repo's
   events at `GET /api/repos/:name/audit`. No one else can.
 
+- Runner reports (`POST /api/repos/:name/report`) are the one API route outside
+  the login gate. A per-repo report key, stored as a hash, opens it and nothing
+  else. Failed keys count against the token attempt limit, each key is limited
+  to 60 reports a minute, and a report link must be http or https.
+- Push endpoints come from the browser, so they get the webhook address checks.
+  Messages are encrypted to the browser. Notifications for a private repo stop
+  when the user loses access to it.
+
 ## Known gaps
 - Git clone and fetch responses are not size-limited. Only request bodies are.
 - `X-Forwarded-For` is trusted only from 127.0.0.1. Any other proxy setup
