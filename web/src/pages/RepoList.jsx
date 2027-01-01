@@ -5,7 +5,7 @@ import Link from "../ui/Link.jsx";
 import Loading from "../ui/Loading.jsx";
 import Table from "../ui/Table.jsx";
 
-export default function RepoList() {
+export default function RepoList({ signedIn }) {
   const [repos, setRepos] = useState(null);
   const [error, setError] = useState("");
 
@@ -21,7 +21,7 @@ export default function RepoList() {
       {repos && (
         <Table
           rowKey={(r) => r.ID}
-          empty="No repositories yet."
+          empty={signedIn ? "No repositories yet." : "No public repositories. Sign in to see private ones."}
           columns={[
             { header: "Name", cell: (r) => <Link to={`/r/${encodeURIComponent(r.Name)}`}>{r.Name}</Link> },
             { header: "Created", cell: (r) => new Date(r.CreatedAt).toLocaleDateString() },

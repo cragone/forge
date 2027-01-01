@@ -40,7 +40,7 @@ func (s *server) canRead(r *http.Request, repo Repo) (bool, error) {
 	if !repo.Private {
 		return true, nil
 	}
-	u, ok := s.optionalUser(r)
+	u, ok := s.viewer(r)
 	if !ok {
 		return false, nil
 	}
