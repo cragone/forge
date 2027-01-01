@@ -11,7 +11,8 @@ import Loading from "../ui/Loading.jsx";
 import RepoNotifications from "./RepoNotifications.jsx";
 import Panel from "../ui/Panel.jsx";
 import Table from "../ui/Table.jsx";
-import { PullList, PullView } from "./Pulls.jsx";
+import { PullList } from "./Pulls.jsx";
+import ReviewPage from "./review/ReviewPage.jsx";
 import Runners from "./Runners.jsx";
 import Secrets from "./Secrets.jsx";
 
@@ -40,7 +41,7 @@ export default function Repo({ name, view, path, session }) {
       {view === "blob" && isImage(path) && <ImageFile name={name} path={path} />}
       {view === "board" && <Board name={name} />}
       {view === "pulls" && <PullList name={name} />}
-      {view === "pull" && <PullView name={name} number={path} />}
+      {view === "pull" && <ReviewPage key={`${name}/${path}`} name={name} number={path} session={session} />}
       {view === "runners" && <Runners name={name} />}
       {view === "secrets" && <Secrets name={name} session={session} />}
       {view === "notifications" && <RepoNotifications name={name} session={session} />}
