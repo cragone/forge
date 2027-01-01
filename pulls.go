@@ -73,6 +73,9 @@ type pullJSON struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 	ClosedAt      *time.Time `json:"closed_at"`
 	MergedAt      *time.Time `json:"merged_at"`
+	// CanMerge is set by getPull when the pull request is open and the caller
+	// has push access.
+	CanMerge bool `json:"can_merge,omitempty"`
 }
 
 // validBranch reports whether name is a branch name git accepts. Only the
@@ -377,6 +380,12 @@ func (s *server) getPull(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load pull request"})
 		return
 	}
+	if u, ok := s.reader(c); ok && views[0].State == "open" {
+		if views[0].CanMerge, err = s.canPush(repo, u.ID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "access check failed"})
+			return
+		}
+	}
 	c.JSON(http.StatusOK, views[0])
 }
 
@@ -541,8 +550,9 @@ func (s *server) closePull(c *gin.Context)  { s.setPullOpen(c, false) }
 func (s *server) reopenPull(c *gin.Context) { s.setPullOpen(c, true) }
 
 // mergePull merges a pull request into its base branch. Only the repo owner
-// or a member may merge. Body: {"strategy": "merge" | "squash" | "ff-only"}.
-// The base branch moves only if it still points where the merge started.
+// or a member may merge. Body: {"strategy": "merge" | "squash" | "ff-only"},
+// and optionally "head_sha", the commit the caller reviewed: if the head branch
+// has moved from it, nothing is merged. The base branch moves only if it still points where the merge started.
 func (s *server) mergePull(c *gin.Context) {
 	repo, ok := s.readableRepo(c)
 	if !ok {
@@ -564,6 +574,7 @@ func (s *server) mergePull(c *gin.Context) {
 	}
 	var in struct {
 		Strategy string `json:"strategy"`
+		HeadSHA  string `json:"head_sha"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil && !errors.Is(err, io.EOF) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -586,6 +597,10 @@ func (s *server) mergePull(c *gin.Context) {
 	headSHA, okH := branchSHA(dir, pr.HeadRef)
 	if !okB || !okH {
 		c.JSON(http.StatusConflict, gin.H{"error": errBranchMissing.Error()})
+		return
+	}
+	if in.HeadSHA != "" && in.HeadSHA != headSHA {
+		c.JSON(http.StatusConflict, gin.H{"error": "the head branch has new commits: review them before merging"})
 		return
 	}
 	msg := fmt.Sprintf("Merge pull request #%d from %s\n\n%s", issue.Number, pr.HeadRef, issue.Title)

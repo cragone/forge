@@ -264,7 +264,7 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/pulls/:number", s.getPull)
 	api.POST("/repos/:name/pulls/:number/close", s.requireAuth(), s.closePull)
 	api.POST("/repos/:name/pulls/:number/reopen", s.requireAuth(), s.reopenPull)
-	api.POST("/repos/:name/pulls/:number/merge", s.requireAuth(), s.mergePull)
+	api.POST("/repos/:name/pulls/:number/merge", s.requireUser(), s.mergePull)
 	api.GET("/repos/:name/pulls/:number/diff", s.pullDiff)
 	// A pull request's comments are its issue's comments.
 	api.GET("/repos/:name/pulls/:number/comments", s.listComments)

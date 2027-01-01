@@ -59,6 +59,9 @@ rollout.
   token or a browser session with its CSRF token. A line comment names a file
   and a commit: the path must be clean, the commit hex, and both are passed to
   git as arguments. File diffs run only for a path git lists as changed.
+- Merging also accepts a browser session with its CSRF token, with the same
+  owner-or-member check as a token. The page sends the head commit it showed,
+  and nothing is merged if the branch has moved.
 
 ## Known gaps
 - Git clone and fetch responses are not size-limited. Only request bodies are.

@@ -232,6 +232,7 @@ forge pr threads <repo> <number> --unresolved
 forge pr reply <repo> <number> <thread> --body TEXT
 forge pr resolve <repo> <number> <thread>
 forge pr viewed <repo> <number> FILE
+forge pr merge <repo> <number> [--strategy merge|squash|ff-only] [--head SHA]
 ```
 
 The pull request author, the thread's starter and repo members can resolve a

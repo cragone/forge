@@ -26,7 +26,7 @@ const prUsage = `usage:
   forge pr unviewed <repo> <number> <path> [--json]
   forge pr close <repo> <number> [--json]
   forge pr reopen <repo> <number> [--json]
-  forge pr merge <repo> <number> [--strategy merge|squash|ff-only] [--json]
+  forge pr merge <repo> <number> [--strategy merge|squash|ff-only] [--head SHA] [--json]
   forge pr comments <repo> <number> [--json]
   forge pr comment <repo> <number> --body TEXT [--path FILE --line N [--start-line N] [--side old|new]] [--json]
   forge pr comment-edit <repo> <number> <comment-id> --body TEXT [--json]
@@ -284,14 +284,18 @@ func prReopen(args []string, stdout, stderr io.Writer) int {
 }
 
 func prMerge(args []string, stdout, stderr io.Writer) int {
-	var strategy string
+	var strategy, head string
 	repo, n, asJSON, ok := prByNumber("merge", args, stderr, func(fs *flag.FlagSet) {
 		fs.StringVar(&strategy, "strategy", "merge", "merge, squash or ff-only")
+		fs.StringVar(&head, "head", "", "merge only if the head branch is still at this commit")
 	})
 	if !ok {
 		return 2
 	}
 	in := map[string]string{"strategy": strategy}
+	if head != "" {
+		in["head_sha"] = head
+	}
 	return prSend(stdout, stderr, asJSON, http.MethodPost, prPathFor(repo, n, "merge"), in, prOne)
 }
 
