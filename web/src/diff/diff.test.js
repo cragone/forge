@@ -61,6 +61,12 @@ test("revealing lines of a whole file", () => {
   assert.deepEqual(rows[2].gap, { from: 3, to: 6, count: 4 });
 });
 
+test("lines with comments are shown", () => {
+  const lines = Array.from({ length: 20 }, (_, i) => ctx(i + 1));
+  const rows = fullRows(lines, [], new Set(["old:10"]));
+  assert.deepEqual(rows.filter((r) => r.line).map((r) => r.line.new), [7, 8, 9, 10, 11, 12, 13]);
+});
+
 test("split view pairs replacements", () => {
   const lines = decorate([ctx(1), { t: "-", old: 2, text: "a = 1" }, { t: "+", new: 2, text: "a = 2" }, { t: "+", new: 3, text: "z" }], "js");
   const rows = splitRows(lines.map((line) => ({ line })));

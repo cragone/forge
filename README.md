@@ -236,3 +236,8 @@ forge pr viewed <repo> <number> FILE
 
 The pull request author, the thread's starter and repo members can resolve a
 thread. A viewed mark clears when the file changes.
+
+On the pull request page, press a line number and drag to comment on a range.
+On a phone, tap a line, tap another for a range, then Comment. Press `?` for
+the keyboard shortcuts. Unsent text is kept in the browser until you send it.
+A link can point at a thread (`#t=ID`) or a line (`#l=new:LINE:PATH`).

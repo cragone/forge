@@ -152,7 +152,8 @@ func (s *server) reviewPull(c *gin.Context) (Repo, Issue, PullRequest, bool) {
 	return repo, issue, pr, ok
 }
 
-// listThreads returns every thread of a pull request, oldest first.
+// listThreads returns every thread of a pull request, oldest first. base and
+// head, as in the file list, place the threads on the commits a page is showing.
 func (s *server) listThreads(c *gin.Context) {
 	repo, issue, pr, ok := s.reviewPull(c)
 	if !ok {
@@ -165,6 +166,13 @@ func (s *server) listThreads(c *gin.Context) {
 	}
 	dir := s.repoPath(repo.Name)
 	revs := s.revsFor(dir, pr)
+	if base, head := c.Query("base"), c.Query("head"); base != "" || head != "" {
+		if !isCommit(dir, base) || !isCommit(dir, head) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "base and head must both be commits"})
+			return
+		}
+		revs.MergeBase, revs.Head = base, head
+	}
 	views, err := s.threadViews(dir, revs, threads)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list threads"})
