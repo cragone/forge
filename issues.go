@@ -53,9 +53,10 @@ type IssueAssignee struct {
 
 // IssueComment is a comment on an issue.
 type IssueComment struct {
-	ID        uint `gorm:"primaryKey"`
-	IssueID   uint `gorm:"not null"`
-	AuthorID  uint `gorm:"not null"`
+	ID        uint  `gorm:"primaryKey"`
+	IssueID   uint  `gorm:"not null"`
+	AuthorID  uint  `gorm:"not null"`
+	ThreadID  *uint // set on pull request comments only (review.go)
 	Body      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -79,6 +80,7 @@ type commentJSON struct {
 	ID        uint      `json:"id"`
 	Author    string    `json:"author"`
 	Body      string    `json:"body"`
+	ThreadID  *uint     `json:"thread_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -121,6 +123,14 @@ func (s *server) readableRepo(c *gin.Context) (Repo, bool) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "access check failed"})
 		return Repo{}, false
+	}
+	// A signed-in browser that writes is already on the context (requireUser);
+	// canRead only looks at its cookie for reads.
+	if u, signedIn := c.Get("user"); signedIn && !readable {
+		if readable, err = s.canPush(repo, u.(User).ID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "access check failed"})
+			return Repo{}, false
+		}
 	}
 	if !readable {
 		c.JSON(http.StatusNotFound, gin.H{"error": "repo not found"})
@@ -603,7 +613,7 @@ func (s *server) commentViews(comments []IssueComment) ([]commentJSON, error) {
 	}
 	out := make([]commentJSON, 0, len(comments))
 	for _, cm := range comments {
-		out = append(out, commentJSON{ID: cm.ID, Author: names[cm.AuthorID], Body: cm.Body, CreatedAt: cm.CreatedAt, UpdatedAt: cm.UpdatedAt})
+		out = append(out, commentJSON{ID: cm.ID, Author: names[cm.AuthorID], Body: cm.Body, ThreadID: cm.ThreadID, CreatedAt: cm.CreatedAt, UpdatedAt: cm.UpdatedAt})
 	}
 	return out, nil
 }
@@ -670,7 +680,19 @@ func (s *server) createComment(c *gin.Context) {
 	u := c.MustGet("user").(User)
 	now := time.Now()
 	cm := IssueComment{IssueID: issue.ID, AuthorID: u.ID, Body: in.Body, CreatedAt: now, UpdatedAt: now}
-	if err := s.db.Create(&cm).Error; err != nil {
+	isPR, err := s.isPull(issue.ID)
+	if err == nil {
+		err = s.db.Transaction(func(tx *gorm.DB) error {
+			if !isPR {
+				return tx.Create(&cm).Error
+			}
+			// A new pull request comment starts a general thread.
+			var err error
+			cm, err = addThread(tx, &ReviewThread{IssueID: issue.ID, AuthorID: u.ID, CreatedAt: now}, in.Body)
+			return err
+		})
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create comment"})
 		return
 	}
@@ -751,7 +773,15 @@ func (s *server) deleteComment(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := s.db.Delete(&IssueComment{}, cm.ID).Error; err != nil {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&IssueComment{}, cm.ID).Error; err != nil || cm.ThreadID == nil {
+			return err
+		}
+		// A thread goes with its last comment.
+		return tx.Exec(`DELETE FROM review_threads t WHERE t.id = ?
+			AND NOT EXISTS (SELECT 1 FROM issue_comments c WHERE c.thread_id = t.id)`, *cm.ThreadID).Error
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not delete comment"})
 		return
 	}

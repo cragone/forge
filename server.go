@@ -268,9 +268,19 @@ func (s *server) routes() *gin.Engine {
 	api.GET("/repos/:name/pulls/:number/diff", s.pullDiff)
 	// A pull request's comments are its issue's comments.
 	api.GET("/repos/:name/pulls/:number/comments", s.listComments)
-	api.POST("/repos/:name/pulls/:number/comments", s.requireAuth(), s.createComment)
-	api.PATCH("/repos/:name/pulls/:number/comments/:id", s.requireAuth(), s.updateComment)
-	api.DELETE("/repos/:name/pulls/:number/comments/:id", s.requireAuth(), s.deleteComment)
+	api.POST("/repos/:name/pulls/:number/comments", s.requireUser(), s.createComment)
+	api.PATCH("/repos/:name/pulls/:number/comments/:id", s.requireUser(), s.updateComment)
+	api.DELETE("/repos/:name/pulls/:number/comments/:id", s.requireUser(), s.deleteComment)
+	// Review: changed files, threads and viewed marks (pull_files.go, review.go).
+	api.GET("/repos/:name/pulls/:number/files", s.pullFileList)
+	api.GET("/repos/:name/pulls/:number/files/diff", s.pullFileDiff)
+	api.GET("/repos/:name/pulls/:number/threads", s.listThreads)
+	api.POST("/repos/:name/pulls/:number/threads", s.requireUser(), s.createThread)
+	api.POST("/repos/:name/pulls/:number/threads/:thread/comments", s.requireUser(), s.replyThread)
+	api.POST("/repos/:name/pulls/:number/threads/:thread/resolve", s.requireUser(), s.resolveThread)
+	api.POST("/repos/:name/pulls/:number/threads/:thread/unresolve", s.requireUser(), s.unresolveThread)
+	api.PUT("/repos/:name/pulls/:number/viewed", s.requireUser(), s.markViewed)
+	api.DELETE("/repos/:name/pulls/:number/viewed", s.requireUser(), s.unmarkViewed)
 
 	api.GET("/users/:name/ssh-keys", s.requireAuth(), s.listSSHKeys)
 	api.POST("/users/:name/ssh-keys", s.requireAuth(), s.addSSHKey)

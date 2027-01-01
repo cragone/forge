@@ -20,12 +20,21 @@ const prUsage = `usage:
   forge pr create <repo> --head BRANCH --base BRANCH --title TEXT [--body TEXT] [--json]
   forge pr list <repo> [--state open|closed|merged|all] [--limit N] [--after N] [--json]
   forge pr view <repo> <number> [--json]
-  forge pr diff <repo> <number> [--json]
+  forge pr diff <repo> <number> [--path FILE [--context N] [--ignore-whitespace]] [--json]
+  forge pr files <repo> <number> [--json]
+  forge pr viewed <repo> <number> <path> [--json]
+  forge pr unviewed <repo> <number> <path> [--json]
   forge pr close <repo> <number> [--json]
   forge pr reopen <repo> <number> [--json]
   forge pr merge <repo> <number> [--strategy merge|squash|ff-only] [--json]
   forge pr comments <repo> <number> [--json]
-  forge pr comment <repo> <number> --body TEXT [--json]`
+  forge pr comment <repo> <number> --body TEXT [--path FILE --line N [--start-line N] [--side old|new]] [--json]
+  forge pr comment-edit <repo> <number> <comment-id> --body TEXT [--json]
+  forge pr comment-delete <repo> <number> <comment-id> [--json]
+  forge pr threads <repo> <number> [--unresolved] [--json]
+  forge pr reply <repo> <number> <thread> --body TEXT [--json]
+  forge pr resolve <repo> <number> <thread> [--json]
+  forge pr unresolve <repo> <number> <thread> [--json]`
 
 // runPR runs a forge pr command and returns the exit code.
 func runPR(args []string, stdout, stderr io.Writer) int {
@@ -43,6 +52,16 @@ func runPR(args []string, stdout, stderr io.Writer) int {
 		"merge":    prMerge,
 		"comments": prComments,
 		"comment":  prComment,
+
+		"files":          prFiles,
+		"viewed":         prViewed,
+		"unviewed":       prUnviewed,
+		"threads":        prThreads,
+		"reply":          prReply,
+		"resolve":        prResolve,
+		"unresolve":      prUnresolve,
+		"comment-edit":   prCommentEdit,
+		"comment-delete": prCommentDelete,
 	}
 	run, ok := cmds[args[0]]
 	if !ok {
@@ -213,9 +232,29 @@ func prView(args []string, stdout, stderr io.Writer) int {
 }
 
 func prDiff(args []string, stdout, stderr io.Writer) int {
-	repo, n, asJSON, ok := prByNumber("diff", args, stderr, nil)
+	var path, lines string
+	var ignoreSpace bool
+	repo, n, asJSON, ok := prByNumber("diff", args, stderr, func(fs *flag.FlagSet) {
+		fs.StringVar(&path, "path", "", "show one changed file")
+		fs.StringVar(&lines, "context", "", "lines around each change, with --path")
+		fs.BoolVar(&ignoreSpace, "ignore-whitespace", false, "ignore whitespace changes, with --path")
+	})
 	if !ok {
 		return 2
+	}
+	if path == "" && (lines != "" || ignoreSpace) {
+		fmt.Fprintln(stderr, "--context and --ignore-whitespace need --path")
+		return 2
+	}
+	if path != "" {
+		q := url.Values{"path": {path}}
+		if lines != "" {
+			q.Set("context", lines)
+		}
+		if ignoreSpace {
+			q.Set("w", "1")
+		}
+		return prSend(stdout, stderr, asJSON, http.MethodGet, prPathFor(repo, n, "files/diff")+"?"+q.Encode(), nil, prFileDiffText)
 	}
 	return prSend(stdout, stderr, asJSON, http.MethodGet, prPathFor(repo, n, "diff"), nil, func(raw json.RawMessage) (string, error) {
 		var d struct {
@@ -283,8 +322,13 @@ func prCommentsText(raw json.RawMessage) (string, error) {
 
 func prComment(args []string, stdout, stderr io.Writer) int {
 	var body string
+	var anchor anchorInput
 	repo, n, asJSON, ok := prByNumber("comment", args, stderr, func(fs *flag.FlagSet) {
 		fs.StringVar(&body, "body", "", "comment text")
+		fs.StringVar(&anchor.Path, "path", "", "file to comment on")
+		fs.IntVar(&anchor.Line, "line", 0, "line to comment on, or the last of a range")
+		fs.IntVar(&anchor.StartLine, "start-line", 0, "first line of a range")
+		fs.StringVar(&anchor.Side, "side", "", "old or new (default new)")
 	})
 	if !ok {
 		return 2
@@ -292,6 +336,14 @@ func prComment(args []string, stdout, stderr io.Writer) int {
 	if strings.TrimSpace(body) == "" {
 		fmt.Fprintln(stderr, "usage: forge pr comment <repo> <number> --body TEXT [--json]")
 		return 2
+	}
+	if anchor != (anchorInput{}) {
+		if anchor.Path == "" || anchor.Line < 1 {
+			fmt.Fprintln(stderr, "a line comment needs --path and --line")
+			return 2
+		}
+		in := map[string]any{"body": body, "path": anchor.Path, "line": anchor.Line, "start_line": anchor.StartLine, "side": anchor.Side}
+		return prSend(stdout, stderr, asJSON, http.MethodPost, prPathFor(repo, n, "threads"), in, prThreadOne)
 	}
 	in := map[string]string{"body": body}
 	return prSend(stdout, stderr, asJSON, http.MethodPost, prPathFor(repo, n, "comments"), in, func(raw json.RawMessage) (string, error) {

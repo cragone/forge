@@ -55,6 +55,10 @@ rollout.
 - Push endpoints come from the browser, so they get the webhook address checks.
   Messages are encrypted to the browser. Notifications for a private repo stop
   when the user loses access to it.
+- Pull request review writes (comments, threads, viewed marks) accept a forge
+  token or a browser session with its CSRF token. A line comment names a file
+  and a commit: the path must be clean, the commit hex, and both are passed to
+  git as arguments. File diffs run only for a path git lists as changed.
 
 ## Known gaps
 - Git clone and fetch responses are not size-limited. Only request bodies are.
