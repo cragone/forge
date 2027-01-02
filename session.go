@@ -5,27 +5,70 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// Browser sessions. A browser signs in once, at the login gate (auth.go). The
+// Browser sessions. With forge's own login, a browser signs in with a user name
+// and password (forge_auth.go), and the session cookie is what passes the gate.
+//
+// With an external login, a browser signs in once, at the login gate (auth.go). The
 // gate names the login-gate identity, and the server maps it to the
 // forge user an admin linked to it (identity.go). Then it stores a session row
 // and sets an HttpOnly cookie. No token is typed in the browser. The session
 // never replaces the token for the API or git: requireAuth still accepts only
 // tokens.
 //
-// The session cookie is not a gate credential.
+// There, the session cookie is not a gate credential.
 
 const (
 	sessionCookie = "forge_session"
-	sessionTTL    = 12 * time.Hour
 	csrfHeader    = "X-CSRF-Token"
+
+	// How long a browser session lasts unless -session-ttl says otherwise.
+	// With an external login the provider decides how long a person stays
+	// signed in, and a new forge session needs no typing, so it stays short.
+	defaultSessionTTL      = 12 * time.Hour
+	defaultForgeSessionTTL = 365 * 24 * time.Hour
+	// Browsers cap a cookie's life at 400 days.
+	maxSessionTTL = 400 * 24 * time.Hour
+	minSessionTTL = 5 * time.Minute
 )
+
+// parseSessionTTL reads a session length: whole days ("365d") or a Go duration
+// ("12h"). Empty means the default for the login mode.
+func parseSessionTTL(raw, authMode string) (time.Duration, error) {
+	if raw == "" {
+		if authMode == authForge {
+			return defaultForgeSessionTTL, nil
+		}
+		return defaultSessionTTL, nil
+	}
+	var ttl time.Duration
+	var err error
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		var n uint64
+		n, err = strconv.ParseUint(days, 10, 16)
+		ttl = time.Duration(n) * 24 * time.Hour
+	} else {
+		ttl, err = time.ParseDuration(raw)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("session length %q must look like 365d or 12h", raw)
+	}
+	if ttl < minSessionTTL || ttl > maxSessionTTL {
+		return 0, fmt.Errorf("session length %q must be from 5m to 400d", raw)
+	}
+	return ttl, nil
+}
 
 // WebSession is a browser session. TokenHash is the SHA-256 of the cookie value.
 type WebSession struct {
@@ -100,10 +143,11 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 	})
 }
 
-// createSession signs a browser in as the forge user linked to the identity the
-// login gate just validated. The request carries no credential: the gate
-// already checked the login, and the body is ignored. An identity with no link
-// gets 403.
+// createSession signs a browser in. With forge's own login (forge_auth.go) the
+// body carries a user name and password. Otherwise the user is the one linked
+// to the identity the login gate just validated. That request carries no
+// credential: the gate already checked the login, and the body is ignored. An
+// identity with no link gets 403.
 func (s *server) createSession(c *gin.Context) {
 	if !s.sameOrigin(c.Request) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "cross-site sign-in refused"})
@@ -113,7 +157,10 @@ func (s *server) createSession(c *gin.Context) {
 		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "content type must be application/json"})
 		return
 	}
-	ip := clientAddr(c.Request)
+	if f, ok := s.authn.(*forgeAuth); ok {
+		f.signIn(c)
+		return
+	}
 	identity := c.GetString(gateIdentityKey)
 	if identity == "" {
 		c.JSON(http.StatusForbidden, gin.H{"error": "no login identity for this request. Sign in through the login page."})
@@ -121,10 +168,18 @@ func (s *server) createSession(c *gin.Context) {
 	}
 	u, ok := s.userForIdentity(identity)
 	if !ok {
-		s.audit(AuditEvent{Event: "session.refused", Actor: "", Status: http.StatusForbidden, IP: ip})
+		s.audit(AuditEvent{Event: "session.refused", Actor: "", Status: http.StatusForbidden, IP: clientAddr(c.Request)})
 		c.JSON(http.StatusForbidden, gin.H{"error": "this login is not linked to a forge user. Ask an admin to link it."})
 		return
 	}
+	s.startSession(c, u, "")
+}
+
+// startSession stores a session for u, sets its cookie and answers 201.
+// passwordHash is the hash the user signed in with, or "" for an external
+// login. If that password was replaced meanwhile, no session is made, so none
+// outlives a password change.
+func (s *server) startSession(c *gin.Context, u User, passwordHash string) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not start session"})
@@ -132,13 +187,29 @@ func (s *server) createSession(c *gin.Context) {
 	}
 	value := hex.EncodeToString(buf)
 	now := time.Now()
-	ws := WebSession{UserID: u.ID, TokenHash: hashToken(value), CreatedAt: now, ExpiresAt: now.Add(sessionTTL)}
-	if err := s.db.Create(&ws).Error; err != nil {
+	ttl := s.sessionTTL
+	if ttl == 0 {
+		ttl = defaultSessionTTL
+	}
+	ws := WebSession{UserID: u.ID, TokenHash: hashToken(value), CreatedAt: now, ExpiresAt: now.Add(ttl)}
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if passwordHash != "" {
+			// The lock makes a concurrent change wait, and then revoke this session.
+			var row UserPassword
+			err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+				Where("user_id = ? AND hash = ?", u.ID, passwordHash).First(&row).Error
+			if err != nil {
+				return err
+			}
+		}
+		return tx.Create(&ws).Error
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not start session"})
 		return
 	}
-	setSessionCookie(c, value, int(sessionTTL.Seconds()))
-	s.audit(AuditEvent{Event: "session.login", Actor: u.Name, Status: http.StatusCreated, IP: ip})
+	setSessionCookie(c, value, int(ttl.Seconds()))
+	s.audit(AuditEvent{Event: "session.login", Actor: u.Name, Status: http.StatusCreated, IP: clientAddr(c.Request)})
 	c.JSON(http.StatusCreated, gin.H{"user": u.Name, "is_admin": u.IsAdmin, "csrf_token": csrfToken(value)})
 }
 

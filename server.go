@@ -59,7 +59,9 @@ type server struct {
 
 	// Login gate in front of everything but /healthz (auth.go). A nil authn
 	// disables it.
-	authn          Authenticator
+	authn Authenticator
+	// sessionTTL is how long a browser session lasts. Zero means defaultSessionTTL.
+	sessionTTL     time.Duration
 	publicHostname string // public hostname used for the rd= return URL
 	// tokenCheck replaces the database token lookup in the gate. Tests only.
 	tokenCheck func(token string) bool
@@ -209,8 +211,10 @@ func (s *server) routes() *gin.Engine {
 	r.NoRoute(s.serveUI())
 
 	api := r.Group("/api", limitAPIBody())
+	api.GET("/auth", s.getAuth)
 	api.GET("/session", s.getSession)
 	api.POST("/session", s.createSession)
+	api.POST("/session/password", s.changePasswordAPI)
 	api.POST("/session/logout", s.requireSession(), s.logoutSession)
 	api.GET("/repos", s.listRepos)
 	api.POST("/repos", s.requireAuth(), s.createRepo)

@@ -29,6 +29,17 @@
     ];
   };
 
+  # The same module with forge's own login and no external provider.
+  nodes.standalone = { config, pkgs, ... }: {
+    imports = [ module ];
+    services.forge = {
+      enable = true;
+      authMode = "forge";
+      sessionTTL = "90d";
+    };
+    environment.systemPackages = [ config.services.forge.package pkgs.curl ];
+  };
+
   testScript = ''
     import json
 
@@ -141,6 +152,39 @@
         with subtest("a disabled user loses access at once"):
             server.succeed(f"runuser -u forge -- env FORGE_DSN='{dsn}' forge -disable-user bob")
             server.fail(f"{bob} git clone -q {url} /root/bob-after-disable")
+
+    with subtest("forge's own login: password, session cookie, gate"):
+        standalone.wait_for_unit("forge.service")
+        standalone.wait_for_open_port(8080)
+        admin = f"runuser -u forge -- env FORGE_DSN='{dsn}' forge"
+        base = "http://127.0.0.1:8080"
+        code = "curl -s -o /dev/null -w '%{http_code}'"
+        standalone.succeed(f"{admin} -create-user alice")
+        password = json.loads(standalone.succeed(f"{admin} password set alice --generate --json"))["password"]
+
+        standalone.succeed(f"curl -s -o /dev/null -w '%{{redirect_url}}' {base}/r/demo | grep -qx '{base}/login?rd=%2Fr%2Fdemo'")
+        standalone.succeed(f"curl -sf {base}/login | grep -q '<div id=\"root\">'")
+        # The page's own script must load before sign-in.
+        script = standalone.succeed(f"curl -sf {base}/login | grep -o '/assets/[^\"]*[.]js' | head -n1").strip()
+        standalone.succeed(f"curl -sf {base}{script} > /dev/null")
+        standalone.succeed(f"{code} {base}/api/repos | grep -qx 401")
+
+        def sign_in(pw):
+            body = json.dumps({"user": "alice", "password": pw})
+            return (
+                f"-D /root/headers -X POST -H 'Origin: {base}' -H 'Content-Type: application/json' "
+                f"-d '{body}' {base}/api/session"
+            )
+        standalone.succeed(f"{code} {sign_in('not the password')} | grep -qx 401")
+        # The admin's password is temporary: it only opens the change to a new one.
+        standalone.succeed(f"{code} {sign_in(password)} | grep -qx 403")
+        chosen = "a password alice chose"
+        standalone.succeed(f"printf '%s\\n' '{password}' '{chosen}' | FORGE_URL={base} forge password change alice")
+        standalone.succeed(f"{code} {sign_in(password)} | grep -qx 401")
+        standalone.succeed(f"{code} {sign_in(chosen)} | grep -qx 201")
+        standalone.succeed(f"grep -qi 'max-age={90 * 24 * 3600}' /root/headers")
+        cookie = standalone.succeed("grep -io 'forge_session=[0-9a-f]*' /root/headers").strip()
+        standalone.succeed(f"{code} -H 'Cookie: {cookie}' {base}/api/repos | grep -qx 200")
 
     with subtest("webhook key: generated at first start, owner-only, never printed"):
         key_path = "/var/lib/forge-keys/webhook.key"

@@ -23,6 +23,26 @@ export function useSession() {
   return { session, loaded, refresh: () => setVersion((v) => v + 1) };
 }
 
+// authMode says which login the server uses: "external" or "forge".
+export async function authMode() {
+  return (await getJSON("/api/auth")).mode;
+}
+
+// useAuthMode is authMode as a hook. It is "" until the server has answered.
+export function useAuthMode() {
+  const [mode, setMode] = useState("");
+  useEffect(() => {
+    let live = true;
+    authMode()
+      .then((m) => live && setMode(m))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return mode;
+}
+
 // signOut ends the browser session on the server.
 export function signOut(csrf) {
   return sendJSON("POST", "/api/session/logout", undefined, csrf);

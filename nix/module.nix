@@ -172,6 +172,31 @@ in
       '';
     };
 
+    authMode = lib.mkOption {
+      type = lib.types.enum [ "external" "forge" ];
+      default = "external";
+      description = ''
+        Who checks logins. "external" uses the provider at authValidateURL, and
+        has no login gate when that is null. "forge" uses forge's own login
+        page, with passwords set by `forge password set`. Everything except the
+        login page then needs a login or a forge token, and the other auth
+        options are ignored. Browsers need to reach forge over HTTPS, because
+        the session cookie is Secure.
+      '';
+    };
+
+    sessionTTL = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9]+[dhm]");
+      default = null;
+      example = "90d";
+      description = ''
+        How long a browser stays signed in, in days, hours or minutes, from 5m
+        to 400d (the longest browsers allow). Null uses forge's default: 365d
+        with authMode "forge", 12h with "external". Access tokens are separate:
+        they last until revoked unless issued with an expiry.
+      '';
+    };
+
     authValidateURL = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -373,6 +398,9 @@ in
       environment = {
         FORGE_DSN = forgeDsn;
         FORGE_WEBHOOK_KEY_FILE = cfg.webhookKeyFile;
+        FORGE_AUTH_MODE = cfg.authMode;
+      } // lib.optionalAttrs (cfg.sessionTTL != null) {
+        FORGE_SESSION_TTL = cfg.sessionTTL;
       } // lib.optionalAttrs (cfg.publicHostname != null) {
         FORGE_PUBLIC_HOSTNAME = cfg.publicHostname;
       } // lib.optionalAttrs (cfg.authValidateURL != null) {

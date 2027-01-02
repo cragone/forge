@@ -210,6 +210,7 @@ func isMachinePath(p string) bool {
 //
 //   - a request with a forge token (CLI, git) passes if the token is valid,
 //     and gets 401 if not. Handlers still check what the token may do;
+//   - with forge's own login, the login page and its API pass (isLoginPath);
 //   - otherwise the Authenticator decides: Allow continues, NeedsLogin sends a
 //     browser to the login page (API and git callers get 401);
 //   - a provider error is 503. The gate fails closed.
@@ -235,6 +236,11 @@ func (s *server) loginGate() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
+		_, ownLogin := s.authn.(*forgeAuth)
+		if ownLogin && isLoginPath(c.Request) {
+			c.Next()
+			return
+		}
 		verdict, err := s.authn.Authenticate(c.Request)
 		switch {
 		case err != nil:
@@ -244,7 +250,11 @@ func (s *server) loginGate() gin.HandlerFunc {
 			c.Set(gateIdentityKey, verdict.Identity)
 			c.Next()
 		case isMachinePath(c.Request.URL.Path):
-			c.Header("WWW-Authenticate", `Basic realm="forge"`)
+			// With forge's own login the UI calls the API before sign-in. The
+			// header would make the browser open its own password dialog.
+			if !ownLogin || strings.HasPrefix(c.Request.URL.Path, "/git/") {
+				c.Header("WWW-Authenticate", `Basic realm="forge"`)
+			}
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 		default:
 			s.redirectToLogin(c)
