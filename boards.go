@@ -35,7 +35,7 @@ type BoardCard struct {
 }
 
 // defaultColumns is the column set of every new board, in order.
-var defaultColumns = []string{"Scheduled", "Future", "Now", "In progress", "Done"}
+var defaultColumns = []string{"To be scheduled", "Future", "Now", "In progress", "Done"}
 
 // createBoard makes the board for a repo with the default columns. It runs
 // inside the caller's transaction, so a repo never exists without its board.

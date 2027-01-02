@@ -64,7 +64,7 @@ func TestBoardData(t *testing.T) {
 	}
 
 	t.Run("new board has the default columns in order", func(t *testing.T) {
-		want := []string{"Scheduled", "Future", "Now", "In progress", "Done"}
+		want := []string{"To be scheduled", "Future", "Now", "In progress", "Done"}
 		if got := columnNames(board.ID); !reflect.DeepEqual(got, want) {
 			t.Fatalf("columns %v, want %v", got, want)
 		}
