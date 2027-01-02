@@ -1,8 +1,9 @@
 // api wraps fetch for the forge JSON API. Errors carry the server's message.
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, body = null) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -63,7 +64,7 @@ export async function sendJSON(method, path, body, csrf) {
     data = null;
   }
   if (!res.ok) {
-    throw new ApiError(res.status, (data && data.error) || `request failed (${res.status})`);
+    throw new ApiError(res.status, (data && data.error) || `request failed (${res.status})`, data);
   }
   return data;
 }

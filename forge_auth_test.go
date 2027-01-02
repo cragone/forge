@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestParseAuthMode(t *testing.T) {
@@ -19,6 +23,26 @@ func TestParseAuthMode(t *testing.T) {
 	for _, raw := range []string{"Forge", "none", "forge "} {
 		if _, err := parseAuthMode(raw); err == nil {
 			t.Errorf("parseAuthMode(%q) accepted", raw)
+		}
+	}
+}
+
+func TestParseSessionTTL(t *testing.T) {
+	day := 24 * time.Hour
+	for _, tc := range []struct {
+		raw, mode string
+		want      time.Duration
+	}{
+		{"", authExternal, 12 * time.Hour}, {"", authForge, 365 * day},
+		{"90d", authForge, 90 * day}, {"400d", authExternal, 400 * day}, {"36h", authForge, 36 * time.Hour},
+	} {
+		if got, err := parseSessionTTL(tc.raw, tc.mode); err != nil || got != tc.want {
+			t.Errorf("parseSessionTTL(%q, %s) = %v, %v, want %v", tc.raw, tc.mode, got, err, tc.want)
+		}
+	}
+	for _, raw := range []string{"0d", "401d", "1m", "-3d", "-12h", "1.5d", "d", "forever", "99999999999d"} {
+		if _, err := parseSessionTTL(raw, authForge); err == nil {
+			t.Errorf("parseSessionTTL(%q) accepted", raw)
 		}
 	}
 }
@@ -69,7 +93,7 @@ func TestForgeLoginGatePaths(t *testing.T) {
 
 func TestForgeLogin(t *testing.T) {
 	db := idTestDB(t)
-	s := &server{db: db, reposDir: t.TempDir()}
+	s := &server{db: db, reposDir: t.TempDir(), sessionTTL: 90 * 24 * time.Hour}
 	s.authn = newForgeAuth(s)
 	srv := httptest.NewServer(s.routes())
 	t.Cleanup(srv.Close)
@@ -88,7 +112,7 @@ func TestForgeLogin(t *testing.T) {
 		return code, out.String()
 	}
 	const alicePass = "alice's long password"
-	if code, out := cli(alicePass+"\n", "set", "alice"); code != 0 || strings.Contains(out, alicePass) {
+	if code, out := cli("temporary password\n", "set", "alice"); code != 0 || strings.Contains(out, "temporary password\n") {
 		t.Fatalf("set: %d %q", code, out)
 	}
 	code, out := cli("", "set", "bob", "--generate", "--json")
@@ -115,7 +139,7 @@ func TestForgeLogin(t *testing.T) {
 		}
 	}
 	var row UserPassword
-	if err := db.First(&row).Error; err != nil || strings.Contains(row.Hash, alicePass) {
+	if err := db.First(&row).Error; err != nil || strings.Contains(row.Hash, "temporary password") || !row.MustChange {
 		t.Fatalf("stored row: %v", err)
 	}
 
@@ -159,6 +183,39 @@ func TestForgeLogin(t *testing.T) {
 	if got := get("/api/repos", "", tokens["alice"]); got != http.StatusOK {
 		t.Fatalf("token read: %d", got)
 	}
+	// The admin's password is temporary. It opens no session, only the change.
+	if status, c := signIn("alice", "temporary password"); status != http.StatusForbidden || c != "" {
+		t.Fatalf("temporary password: %d, want 403 and no cookie", status)
+	}
+	change := func(user, current, next, origin string) *http.Response {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"user": user, "password": current, "new_password": next})
+		return do(http.MethodPost, "/api/session/password", string(b), "", "", origin)
+	}
+	for _, tc := range []struct {
+		current, next, origin string
+		want                  int
+	}{
+		{"wrong password!", alicePass, srv.URL, http.StatusUnauthorized},
+		{"temporary password", "short", srv.URL, http.StatusBadRequest},
+		{"temporary password", "temporary password", srv.URL, http.StatusBadRequest},
+		{"temporary password", alicePass, "https://evil.example", http.StatusForbidden},
+	} {
+		if res := change("alice", tc.current, tc.next, tc.origin); res.StatusCode != tc.want || len(res.Cookies()) != 0 {
+			t.Errorf("change %q to %q from %s: %d, want %d", tc.current, tc.next, tc.origin, res.StatusCode, tc.want)
+		}
+	}
+	res := change("alice", "temporary password", alicePass, srv.URL)
+	if res.StatusCode != http.StatusCreated || len(res.Cookies()) != 1 {
+		t.Fatalf("change: %d", res.StatusCode)
+	}
+	if c := res.Cookies()[0]; c.MaxAge != 90*24*3600 || get("/api/repos", c.Value, "") != http.StatusOK {
+		t.Fatalf("session after a change: %+v", c)
+	}
+	if status, _ := signIn("alice", "temporary password"); status != http.StatusUnauthorized {
+		t.Fatalf("replaced temporary password: %d", status)
+	}
+
 	status, cookie := signIn("alice", alicePass)
 	if status != http.StatusCreated || cookie == "" {
 		t.Fatalf("sign in: %d", status)
@@ -166,8 +223,20 @@ func TestForgeLogin(t *testing.T) {
 	if got := get("/api/repos", cookie, ""); got != http.StatusOK {
 		t.Fatalf("session read: %d", got)
 	}
-	if status, _ := signIn("bob", gen.Password); status != http.StatusCreated {
-		t.Fatalf("generated password: %d", status)
+	// The remote CLI changes a password too, and ends up with no session.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FORGE_URL", srv.URL)
+	t.Setenv("FORGE_TOKEN", "not-a-token")
+	var cliOut, cliErr bytes.Buffer
+	const bobPass = "bob's long password"
+	if code := runPasswordCLI([]string{"password", "change", "bob", "--json"}, strings.NewReader(gen.Password+"\n"+bobPass+"\n"), &cliOut, &cliErr); code != 0 {
+		t.Fatalf("remote change: %d %s", code, cliErr.String())
+	}
+	if code := runPasswordCLI([]string{"password", "change", "bob"}, strings.NewReader(gen.Password+"\n"+bobPass+"\n"), &cliOut, &cliErr); code != 1 {
+		t.Fatalf("remote change with a wrong password: %d", code)
+	}
+	if status, _ := signIn("bob", bobPass); status != http.StatusCreated {
+		t.Fatalf("changed password: %d", status)
 	}
 
 	// Another site cannot sign a browser in.
@@ -181,15 +250,32 @@ func TestForgeLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range [][2]string{{"alice", "wrong password!"}, {"nobody", alicePass}, {"carol", alicePass},
-		{"bob", gen.Password}, {"alice", tokens["alice"]}, {"../alice", alicePass}} {
+		{"bob", bobPass}, {"alice", tokens["alice"]}, {"../alice", alicePass}} {
 		if status, c := signIn(tc[0], tc[1]); status != http.StatusUnauthorized || c != "" {
 			t.Errorf("sign in as %s: %d, want 401 and no cookie", tc[0], status)
 		}
 	}
 
+	// A sign-in that raced a password change makes no session.
+	var u User
+	var old UserPassword
+	if db.First(&u, "name = ?", "alice").Error != nil || db.First(&old, "user_id = ?", u.ID).Error != nil {
+		t.Fatal("could not load alice")
+	}
+
 	// A new password ends the old sessions and replaces the old password.
-	if code, _ := cli("another long password", "set", "alice"); code != 0 {
-		t.Fatal("could not change the password")
+	if res := change("alice", alicePass, "another long password", srv.URL); res.StatusCode != http.StatusCreated {
+		t.Fatalf("second change: %d", res.StatusCode)
+	}
+	if _, err := changePassword(db, old, "stale change password"); !errors.Is(err, errPasswordChanged) {
+		t.Fatalf("change from a replaced password: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	gc, _ := gin.CreateTestContext(rec)
+	gc.Request = httptest.NewRequest(http.MethodPost, "/api/session", nil)
+	s.startSession(gc, u, old.Hash)
+	if rec.Code != http.StatusInternalServerError || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("session from a replaced password: %d", rec.Code)
 	}
 	if got := get("/api/repos", cookie, ""); got != http.StatusUnauthorized {
 		t.Fatalf("old session after a password change: %d", got)

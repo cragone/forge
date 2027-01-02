@@ -35,6 +35,7 @@
     services.forge = {
       enable = true;
       authMode = "forge";
+      sessionTTL = "90d";
     };
     environment.systemPackages = [ config.services.forge.package pkgs.curl ];
   };
@@ -175,7 +176,13 @@
                 f"-d '{body}' {base}/api/session"
             )
         standalone.succeed(f"{code} {sign_in('not the password')} | grep -qx 401")
-        standalone.succeed(f"{code} {sign_in(password)} | grep -qx 201")
+        # The admin's password is temporary: it only opens the change to a new one.
+        standalone.succeed(f"{code} {sign_in(password)} | grep -qx 403")
+        chosen = "a password alice chose"
+        standalone.succeed(f"printf '%s\\n' '{password}' '{chosen}' | FORGE_URL={base} forge password change alice")
+        standalone.succeed(f"{code} {sign_in(password)} | grep -qx 401")
+        standalone.succeed(f"{code} {sign_in(chosen)} | grep -qx 201")
+        standalone.succeed(f"grep -qi 'max-age={90 * 24 * 3600}' /root/headers")
         cookie = standalone.succeed("grep -io 'forge_session=[0-9a-f]*' /root/headers").strip()
         standalone.succeed(f"{code} -H 'Cookie: {cookie}' {base}/api/repos | grep -qx 200")
 

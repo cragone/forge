@@ -164,7 +164,8 @@ services.forge = {
 ```
 
 Create users and set passwords on the server with `FORGE_DSN` set, like the
-other admin commands. There is no sign-up page, and no password reset in the UI.
+other admin commands. There is no sign-up page, and a forgotten password needs
+an admin to set a new one.
 
 ```
 forge -create-user alice
@@ -173,8 +174,13 @@ forge password set alice [--json] < file       # first line of stdin, 12 to 256 
 forge password clear alice [--json]
 ```
 
-- Browsers sign in at `/login` and get a 12-hour session. Setting or clearing
-  a password ends that user's sessions.
+- A password set by an admin is temporary. It opens no session: at first
+  sign-in the user has to choose a new one.
+- Users change their password in the UI ("Change password"), or with
+  `forge password change <user>`, which uses `FORGE_URL` and reads the current
+  and the new password from stdin, one per line.
+- Setting, clearing or changing a password ends that user's sessions.
+  Access tokens and SSH keys keep working.
 - Everything except the login page, `/healthz` and runner reports needs a
   session or a forge token. Anonymous clone and API reads are off. Tokens and
   SSH keys work as before.
@@ -183,6 +189,17 @@ forge password clear alice [--json]
   on plain HTTP (most make an exception for `localhost`).
 - Switching an existing server keeps its users, tokens and identity links.
   Users need a password before they can sign in through the browser.
+
+### How long a login lasts
+
+`services.forge.sessionTTL` (`FORGE_SESSION_TTL`, or the `-session-ttl` flag)
+sets how long a browser stays signed in, for example `"90d"` or `"12h"`. It can
+be 5 minutes to 400 days, the longest browsers allow. The default is 365 days
+with forge's own login, and 12 hours with an external one. A change applies to
+new sign-ins.
+
+The CLI and git use access tokens, which last until revoked. Give one an expiry
+with `-token-expires` when you issue it.
 
 ## Collaborators
 

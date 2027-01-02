@@ -257,7 +257,7 @@ func (f *secretFixture) sessionReq(t *testing.T, method, target, name, csrf, bod
 	}
 	cookie := "session-" + name + "-7c1e"
 	now := time.Now()
-	if err := f.db.Where(WebSession{TokenHash: hashToken(cookie)}).Attrs(WebSession{UserID: u.ID, CreatedAt: now, ExpiresAt: now.Add(sessionTTL)}).FirstOrCreate(&WebSession{}).Error; err != nil {
+	if err := f.db.Where(WebSession{TokenHash: hashToken(cookie)}).Attrs(WebSession{UserID: u.ID, CreatedAt: now, ExpiresAt: now.Add(defaultSessionTTL)}).FirstOrCreate(&WebSession{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	req, err := http.NewRequest(method, target, strings.NewReader(body))

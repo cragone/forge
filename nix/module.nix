@@ -185,6 +185,18 @@ in
       '';
     };
 
+    sessionTTL = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9]+[dhm]");
+      default = null;
+      example = "90d";
+      description = ''
+        How long a browser stays signed in, in days, hours or minutes, from 5m
+        to 400d (the longest browsers allow). Null uses forge's default: 365d
+        with authMode "forge", 12h with "external". Access tokens are separate:
+        they last until revoked unless issued with an expiry.
+      '';
+    };
+
     authValidateURL = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -387,6 +399,8 @@ in
         FORGE_DSN = forgeDsn;
         FORGE_WEBHOOK_KEY_FILE = cfg.webhookKeyFile;
         FORGE_AUTH_MODE = cfg.authMode;
+      } // lib.optionalAttrs (cfg.sessionTTL != null) {
+        FORGE_SESSION_TTL = cfg.sessionTTL;
       } // lib.optionalAttrs (cfg.publicHostname != null) {
         FORGE_PUBLIC_HOSTNAME = cfg.publicHostname;
       } // lib.optionalAttrs (cfg.authValidateURL != null) {

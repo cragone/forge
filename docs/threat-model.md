@@ -43,7 +43,12 @@ rollout.
   sign-ins have their own limit, 20 per client address in 15 minutes, and at
   most 4 password checks run at once. Unknown, disabled and passwordless users
   get the same answer as a wrong password, after the same hashing work.
-  Passwords are set by CLI only, and setting one ends the user's sessions.
+  An admin sets passwords by CLI only, and such a password is temporary: it
+  opens no session, only the change to a new one. A change needs the current
+  password, under the same limits. Every change ends the user's sessions.
+- Browser sessions last 365 days by default with forge's own login, and 12 hours
+  with an external one (`-session-ttl`). Signing out, a password change and
+  disabling the user end them early.
 - API request bodies are capped at 1 MiB.
 - Git request bodies are capped at 100 MiB (owner default). The same value is
   set as `receive.maxInputSize`, so git refuses an oversized pack too.
@@ -71,6 +76,8 @@ rollout.
   and nothing is merged if the branch has moved.
 
 ## Known gaps
+- A stolen session cookie works until the session ends, which is up to a year
+  by default with forge's own login. Users cannot list their sessions.
 - forge's own login has no second factor, and limits failures by address, not
   by account. Guessing one account from many addresses is not slowed.
 - Git clone and fetch responses are not size-limited. Only request bodies are.
