@@ -3,30 +3,32 @@ import { getJSON, repoPath } from "../api.js";
 import Alert from "../ui/Alert.jsx";
 import Button from "../ui/Button.jsx";
 import Loading from "../ui/Loading.jsx";
-import { currentWeek, shiftWeek, weekLabel, weekRangeText } from "../week.js";
+import { currentWeek, parseWeek, shiftWeek, weekLabel, weekRangeText } from "../week.js";
 
-// Board shows a repo's kanban board: one column per list, the cards in each,
-// filtered to one ISO week (or to unscheduled cards). The page reads the board
-// from the API. Moving cards is not on this page yet.
+// Board shows a repo's kanban board: one column per list, the cards in each.
+// It shows every card until filtered to one ISO week, or to cards with no date.
+// The page reads the board from the API. Moving cards is not on this page yet.
 export default function Board({ name }) {
-  const [week, setWeek] = useState(currentWeek);
-  const [unscheduled, setUnscheduled] = useState(false);
+  // "all", "unscheduled", or an ISO week as YYYY-Www.
+  const [filter, setFilter] = useState("all");
   const [board, setBoard] = useState(null);
   const [error, setError] = useState("");
 
-  const query = unscheduled ? "unscheduled" : weekLabel(week);
+  const thisWeek = weekLabel(currentWeek());
+  const nextWeek = weekLabel(shiftWeek(currentWeek(), 1));
+  const week = parseWeek(filter);
 
   useEffect(() => {
     let live = true;
     setBoard(null);
     setError("");
-    getJSON(repoPath(name, "board", { week: query }))
+    getJSON(repoPath(name, "board", filter === "all" ? undefined : { week: filter }))
       .then((b) => live && setBoard(b))
       .catch((e) => live && setError(e.message));
     return () => {
       live = false;
     };
-  }, [name, query]);
+  }, [name, filter]);
 
   const cardCount = board ? board.columns.reduce((n, col) => n + col.cards.length, 0) : 0;
 
@@ -34,25 +36,33 @@ export default function Board({ name }) {
     <section aria-labelledby="board-heading">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 my-4">
         <h2 id="board-heading" className="text-xl font-semibold">Board</h2>
-        <div className="flex items-center rounded-field border border-base-300">
-          <Button ariaLabel="Previous week" disabled={unscheduled} onClick={() => setWeek((w) => shiftWeek(w, -1))}>
-            ‹
-          </Button>
-          <span className="px-2 text-sm font-medium text-center min-w-48" aria-live="polite">
-            {unscheduled ? "Unscheduled" : weekRangeText(week)}
-          </span>
-          <Button ariaLabel="Next week" disabled={unscheduled} onClick={() => setWeek((w) => shiftWeek(w, 1))}>
-            ›
-          </Button>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Filter cards by date">
+          {[
+            ["all", "All"],
+            [thisWeek, "This week"],
+            [nextWeek, "Next week"],
+            ["unscheduled", "Unscheduled"],
+          ].map(([value, label]) => (
+            <Button key={label} pressed={filter === value} variant={filter === value ? "primary" : "default"} onClick={() => setFilter(value)}>
+              {label}
+            </Button>
+          ))}
         </div>
-        {!unscheduled && <span className="font-mono text-sm opacity-60">{weekLabel(week)}</span>}
-        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-          {board && <span className="text-sm opacity-60 mr-2">{cardCount === 1 ? "1 card" : `${cardCount} cards`}</span>}
-          <Button onClick={() => { setUnscheduled(false); setWeek(currentWeek()); }}>This week</Button>
-          <Button variant={unscheduled ? "primary" : "default"} onClick={() => setUnscheduled((u) => !u)}>
-            {unscheduled ? "Show weeks" : "Unscheduled"}
-          </Button>
-        </div>
+        {/* Stepping through other weeks, once a week is chosen. */}
+        {week && (
+          <div className="flex items-center rounded-field border border-base-300">
+            <Button ariaLabel="Previous week" onClick={() => setFilter(weekLabel(shiftWeek(week, -1)))}>
+              ‹
+            </Button>
+            <span className="px-2 text-sm font-medium text-center min-w-48" aria-live="polite" title={filter}>
+              {weekRangeText(week)}
+            </span>
+            <Button ariaLabel="Next week" onClick={() => setFilter(weekLabel(shiftWeek(week, 1)))}>
+              ›
+            </Button>
+          </div>
+        )}
+        {board && <span className="text-sm opacity-60 sm:ml-auto">{cardCount === 1 ? "1 card" : `${cardCount} cards`}</span>}
       </div>
       {error && <Alert>{error}</Alert>}
       {!error && board === null && <Loading label="Loading board" />}

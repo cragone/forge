@@ -19,6 +19,12 @@ export function weekLabel({ year, week }) {
   return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
+// parseWeek reads YYYY-Www back into { year, week }, or null.
+export function parseWeek(label) {
+  const m = label.match(/^(\d{4})-W(\d{2})$/);
+  return m ? { year: Number(m[1]), week: Number(m[2]) } : null;
+}
+
 // mondayOf returns the Monday (UTC) that starts an ISO week.
 export function mondayOf({ year, week }) {
   const jan4 = Date.UTC(year, 0, 4);
