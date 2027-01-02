@@ -209,6 +209,7 @@ func (s *server) routes() *gin.Engine {
 	r.NoRoute(s.serveUI())
 
 	api := r.Group("/api", limitAPIBody())
+	api.GET("/auth", s.getAuth)
 	api.GET("/session", s.getSession)
 	api.POST("/session", s.createSession)
 	api.POST("/session/logout", s.requireSession(), s.logoutSession)

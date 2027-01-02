@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { usePathname } from "./router.js";
+import { navigate, usePathname } from "./router.js";
 import Link from "./ui/Link.jsx";
 import Button from "./ui/Button.jsx";
 import Alert from "./ui/Alert.jsx";
@@ -7,7 +7,7 @@ import RepoList from "./pages/RepoList.jsx";
 import Repo from "./pages/Repo.jsx";
 import Login from "./pages/Login.jsx";
 import Notifications from "./pages/Notifications.jsx";
-import { signOut, useSession } from "./session.js";
+import { authMode, signOut, useSession } from "./session.js";
 
 // Header shows who is signed in, with sign out, or a sign-in link.
 function Account({ session, refresh }) {
@@ -20,6 +20,8 @@ function Account({ session, refresh }) {
     try {
       await signOut(session.csrf_token);
       refresh();
+      // With forge's own login nothing else is readable once signed out.
+      if ((await authMode()) === "forge") navigate("/login");
     } catch (e) {
       setError(e.message);
     }

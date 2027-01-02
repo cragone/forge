@@ -7,6 +7,7 @@ rollout.
 ## Assets
 - Repository contents, including private repos.
 - Access tokens. Only their SHA-256 hashes are stored.
+- Passwords for forge's own login. Only salted PBKDF2-SHA256 hashes are stored.
 - The audit log.
 - The host the server runs on (the repos directory and the database).
 
@@ -37,6 +38,12 @@ rollout.
 - Tokens: several per user, each with a label, an optional expiry and a
   revocation time. Disabling a user stops all their tokens at once. Admin
   operations are CLI-only, run as the service user, with no HTTP API.
+- forge's own login (`-auth forge`, off by default): the gate is always on.
+  Only the exact login paths and the UI's static files are open. Failed
+  sign-ins have their own limit, 20 per client address in 15 minutes, and at
+  most 4 password checks run at once. Unknown, disabled and passwordless users
+  get the same answer as a wrong password, after the same hashing work.
+  Passwords are set by CLI only, and setting one ends the user's sessions.
 - API request bodies are capped at 1 MiB.
 - Git request bodies are capped at 100 MiB (owner default). The same value is
   set as `receive.maxInputSize`, so git refuses an oversized pack too.
@@ -64,6 +71,8 @@ rollout.
   and nothing is merged if the branch has moved.
 
 ## Known gaps
+- forge's own login has no second factor, and limits failures by address, not
+  by account. Guessing one account from many addresses is not slowed.
 - Git clone and fetch responses are not size-limited. Only request bodies are.
 - `X-Forwarded-For` is trusted only from 127.0.0.1. Any other proxy setup
   would need a change here.

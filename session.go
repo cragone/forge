@@ -12,14 +12,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Browser sessions. A browser signs in once, at the login gate (auth.go). The
+// Browser sessions. With forge's own login, a browser signs in with a user name
+// and password (forge_auth.go), and the session cookie is what passes the gate.
+//
+// With an external login, a browser signs in once, at the login gate (auth.go). The
 // gate names the login-gate identity, and the server maps it to the
 // forge user an admin linked to it (identity.go). Then it stores a session row
 // and sets an HttpOnly cookie. No token is typed in the browser. The session
 // never replaces the token for the API or git: requireAuth still accepts only
 // tokens.
 //
-// The session cookie is not a gate credential.
+// There, the session cookie is not a gate credential.
 
 const (
 	sessionCookie = "forge_session"
@@ -100,10 +103,11 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 	})
 }
 
-// createSession signs a browser in as the forge user linked to the identity the
-// login gate just validated. The request carries no credential: the gate
-// already checked the login, and the body is ignored. An identity with no link
-// gets 403.
+// createSession signs a browser in. With forge's own login (forge_auth.go) the
+// body carries a user name and password. Otherwise the user is the one linked
+// to the identity the login gate just validated. That request carries no
+// credential: the gate already checked the login, and the body is ignored. An
+// identity with no link gets 403.
 func (s *server) createSession(c *gin.Context) {
 	if !s.sameOrigin(c.Request) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "cross-site sign-in refused"})
@@ -114,6 +118,12 @@ func (s *server) createSession(c *gin.Context) {
 		return
 	}
 	ip := clientAddr(c.Request)
+	if f, ok := s.authn.(*forgeAuth); ok {
+		if u, ok := f.passwordUser(c); ok {
+			s.startSession(c, u, ip)
+		}
+		return
+	}
 	identity := c.GetString(gateIdentityKey)
 	if identity == "" {
 		c.JSON(http.StatusForbidden, gin.H{"error": "no login identity for this request. Sign in through the login page."})
@@ -125,6 +135,11 @@ func (s *server) createSession(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "this login is not linked to a forge user. Ask an admin to link it."})
 		return
 	}
+	s.startSession(c, u, ip)
+}
+
+// startSession stores a session for u, sets its cookie and answers 201.
+func (s *server) startSession(c *gin.Context, u User, ip string) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not start session"})

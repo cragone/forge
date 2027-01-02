@@ -23,12 +23,17 @@
 //	forge hook post-receive                     run by git after a push (see hooks.go), not by users
 //	forge identity link <identity> <user> | unlink <identity> | list [--json]
 //	                                           # admin, server only, see identity.go
+//	forge password set <user> [--generate] | clear <user> [--json]
+//	                                           # admin, server only, see password.go
 //
 // Configuration:
 //
 //	FORGE_DSN                Postgres connection string, e.g.
 //	                         postgres://forge:secret@localhost:5432/forge?sslmode=disable
 //	FORGE_PUBLIC_HOSTNAME    public hostname users reach forge at (bare hostname)
+//	FORGE_AUTH_MODE          login mode, also set with -auth: "external" (default) uses the
+//	                         provider below; "forge" uses forge's own user names and passwords
+//	                         and ignores the other FORGE_AUTH_ variables
 //	FORGE_AUTH_VALIDATE_URL  forward-auth endpoint. Set, every request except /healthz
 //	                         needs a valid login or forge token. Unset disables the gate.
 //	FORGE_AUTH_COOKIES       session cookie name(s) sent to the validate URL (required with it)
@@ -88,11 +93,15 @@ func main() {
 	if len(os.Args) > 1 && identityCommands[os.Args[1]] {
 		os.Exit(runIdentityCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
+	if passwordCommands[os.Args[1]] {
+		os.Exit(runPasswordCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if os.Args[1] == "hook" {
 		os.Exit(runHook(os.Args[2:], os.Stdin, os.Stderr))
 	}
 	addr := flag.String("addr", ":8080", "listen address")
 	dataDir := flag.String("data", "./data/repos", "directory for bare git repositories")
+	authFlag := flag.String("auth", os.Getenv("FORGE_AUTH_MODE"), "login mode: external (default) or forge")
 	createUser := flag.String("create-user", "", "create a user with this name, print a token, then exit")
 	var ao adminOptions
 	flag.BoolVar(&ao.ListUsers, "list-users", false, "list users and their state, then exit")
@@ -113,6 +122,11 @@ func main() {
 	flag.Parse()
 
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+
+	authMode, err := parseAuthMode(*authFlag)
+	if err != nil {
+		fatal("auth config", err)
+	}
 
 	dsn := os.Getenv("FORGE_DSN")
 	if dsn == "" {
@@ -176,7 +190,10 @@ func main() {
 	go s.deliveryLoop()
 	go s.reminderLoop()
 	go s.pushLoop()
-	if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
+	if authMode == authForge {
+		s.authn = newForgeAuth(s)
+		slog.Info("login gate enabled", "auth", authForge)
+	} else if raw := os.Getenv("FORGE_AUTH_VALIDATE_URL"); raw != "" {
 		cookies := strings.Fields(strings.ReplaceAll(os.Getenv("FORGE_AUTH_COOKIES"), ",", " "))
 		authn, err := newForwardAuthIdentity(raw, os.Getenv("FORGE_AUTH_LOGIN_URL"), cookies, os.Getenv("FORGE_AUTH_IDENTITY_HEADER"))
 		if err != nil {

@@ -29,7 +29,7 @@ sets options:
 
 Options that matter most:
 
-- `publicHostname`, `authValidateURL`, `authCookies`, `authLoginURL`,
+- `authMode`, `publicHostname`, `authValidateURL`, `authCookies`, `authLoginURL`,
   `authIdentityHeader`: see the sections below.
 - `webhookKeyFile` (default `/var/lib/forge/webhook.key`): the file that seals
   webhook signing secrets. Its path is exported as `FORGE_WEBHOOK_KEY_FILE`.
@@ -98,7 +98,15 @@ with no scheme, port, or path. It is used for clone URLs and login redirects.
 
 ## Login gate
 
-All of forge sits behind a pluggable login. Any provider that offers a
+`services.forge.authMode` (`FORGE_AUTH_MODE`, or the `-auth` flag) picks who
+checks logins:
+
+- `external` (default): a provider you run, described here. With no
+  `authValidateURL` there is no gate.
+- `forge`: forge's own user names and passwords. See
+  [forge's own login](#forges-own-login).
+
+With `external`, all of forge sits behind a pluggable login. Any provider that offers a
 forward-auth endpoint works (200 for a valid session, 401 otherwise):
 
 ```nix
@@ -142,6 +150,39 @@ To use another provider in Go instead, implement the `Authenticator`
 interface in `auth.go` and set `server.authn`. An allowed `Verdict` carries
 `Identity`, the provider's opaque id for the login. Any provider that fills it
 in can be linked with `forge identity link`. Session code never looks inside it.
+
+### forge's own login
+
+With `authMode = "forge"`, forge needs no external provider:
+
+```nix
+services.forge = {
+  enable = true;
+  publicHostname = "git.example.com";
+  authMode = "forge";
+};
+```
+
+Create users and set passwords on the server with `FORGE_DSN` set, like the
+other admin commands. There is no sign-up page, and no password reset in the UI.
+
+```
+forge -create-user alice
+forge password set alice --generate [--json]   # prints a random password once
+forge password set alice [--json] < file       # first line of stdin, 12 to 256 bytes
+forge password clear alice [--json]
+```
+
+- Browsers sign in at `/login` and get a 12-hour session. Setting or clearing
+  a password ends that user's sessions.
+- Everything except the login page, `/healthz` and runner reports needs a
+  session or a forge token. Anonymous clone and API reads are off. Tokens and
+  SSH keys work as before.
+- The other `auth*` options are ignored.
+- Serve forge over HTTPS. The session cookie is `Secure`, so browsers drop it
+  on plain HTTP (most make an exception for `localhost`).
+- Switching an existing server keeps its users, tokens and identity links.
+  Users need a password before they can sign in through the browser.
 
 ## Collaborators
 

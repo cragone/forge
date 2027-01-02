@@ -23,6 +23,11 @@ export function useSession() {
   return { session, loaded, refresh: () => setVersion((v) => v + 1) };
 }
 
+// authMode says which login the server uses: "external" or "forge".
+export async function authMode() {
+  return (await getJSON("/api/auth")).mode;
+}
+
 // signOut ends the browser session on the server.
 export function signOut(csrf) {
   return sendJSON("POST", "/api/session/logout", undefined, csrf);
