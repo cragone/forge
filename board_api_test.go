@@ -102,7 +102,7 @@ func TestBoardAPI(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatal(err)
 		}
-		if len(got.Columns) != 5 || got.Columns[0].Name != "Scheduled" || got.Columns[4].Name != "Done" {
+		if len(got.Columns) != 5 || got.Columns[0].Name != "To be scheduled" || got.Columns[4].Name != "Done" {
 			t.Fatalf("columns %+v", got.Columns)
 		}
 		fut := got.Columns[1].Cards
@@ -161,7 +161,7 @@ func TestBoardAPI(t *testing.T) {
 		if code, body := apiDo(t, http.MethodPost, board1+"/columns", bob, `{"name":"Blocked","position":1}`); code != http.StatusCreated {
 			t.Fatalf("add: %d %s", code, body)
 		}
-		if got := names(); !reflect.DeepEqual(got, []string{"Scheduled", "Blocked", "Future", "Now", "In progress", "Done"}) {
+		if got := names(); !reflect.DeepEqual(got, []string{"To be scheduled", "Blocked", "Future", "Now", "In progress", "Done"}) {
 			t.Fatalf("after add: %v", got)
 		}
 		if code, _ := apiDo(t, http.MethodPost, board1+"/columns", bob, `{"name":"Now"}`); code != http.StatusConflict {
@@ -170,7 +170,7 @@ func TestBoardAPI(t *testing.T) {
 		if code, _ := apiDo(t, http.MethodPatch, board1+"/columns/"+itoa(colID("Blocked")), bob, `{"name":"Waiting","position":5}`); code != http.StatusOK {
 			t.Fatalf("rename and move: %d", code)
 		}
-		if got := names(); !reflect.DeepEqual(got, []string{"Scheduled", "Future", "Now", "In progress", "Done", "Waiting"}) {
+		if got := names(); !reflect.DeepEqual(got, []string{"To be scheduled", "Future", "Now", "In progress", "Done", "Waiting"}) {
 			t.Fatalf("after move: %v", got)
 		}
 		if code, _ := apiDo(t, http.MethodDelete, board1+"/columns/"+itoa(colID("Now")), bob, ""); code != http.StatusConflict {
@@ -184,7 +184,7 @@ func TestBoardAPI(t *testing.T) {
 		if n != 2 {
 			t.Fatalf("cards in Future after move: %d, want 2", n)
 		}
-		if got := names(); !reflect.DeepEqual(got, []string{"Scheduled", "Future", "In progress", "Done", "Waiting"}) {
+		if got := names(); !reflect.DeepEqual(got, []string{"To be scheduled", "Future", "In progress", "Done", "Waiting"}) {
 			t.Fatalf("after delete: %v", got)
 		}
 	})
